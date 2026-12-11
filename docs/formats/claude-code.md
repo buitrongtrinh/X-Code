@@ -20,7 +20,7 @@
 Mỗi dòng trong file là một JSON object (`ClaudeRecord`). Các record hội thoại liên kết với nhau thành cây DAG thông qua `uuid` và `parentUuid` (khi người dùng `/rewind`, Claude Code append nhánh mới trỏ `parentUuid` về một node cũ).
 
 ### 2.1. Record Metadata / Header
-- **`summary`**: `{"type": "summary", "summary": "<title>", "leafUuid": "<uuid>"}` — đặt ở dòng đầu khi SuperCode xuất session mới để `claude --resume` hiển thị đúng tiêu đề và xác định nhánh active.
+- **`summary`**: `{"type": "summary", "summary": "<title>", "leafUuid": "<uuid>"}` — đặt ở dòng đầu khi X-Code xuất session mới để `claude --resume` hiển thị đúng tiêu đề và xác định nhánh active.
 - **`custom-title` / `ai-title` / `agent-name`**: Tiêu đề tùy chỉnh (`customTitle`), tiêu đề AI tự sinh (`aiTitle`/`title`), hoặc tên agent (`agentName`).
 - **`system` (`subtype: "compact_boundary"`, ...)**: Các record hệ thống đánh dấu ranh giới nén ngữ cảnh (`/compact`) hoặc thông tin hook/turn (`turn_duration`, `stop_hook_summary`, `away_summary`).
 
