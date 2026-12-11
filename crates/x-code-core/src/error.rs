@@ -1,8 +1,8 @@
-//! Error types for `supercode-core`.
+//! Error types for `x-code-core`.
 
 use std::path::PathBuf;
 
-/// Result alias for `supercode-core`.
+/// Result alias for `x-code-core`.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Errors returned during session discovery, parsing, serialization, or saving.

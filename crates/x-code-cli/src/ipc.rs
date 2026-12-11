@@ -1,4 +1,4 @@
-//! Unix-domain-socket IPC between the `SuperCode` PTY supervisor (`HubSocket`)
+//! Unix-domain-socket IPC between the `X-Code` PTY supervisor (`HubSocket`)
 //! and transient agent hook/plugin/mod bridges.
 
 use serde::{Deserialize, Serialize};
@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 /// Environment variable passing the Hub Unix socket path to spawned agents.
 pub const SUPERCODE_SOCK_ENV: &str = "SUPERCODE_SOCK";
 
-/// Environment variable passing the `supercode` binary path to spawned agents.
+/// Environment variable passing the `x-code` binary path to spawned agents.
 pub const SUPERCODE_BIN_ENV: &str = "SUPERCODE_BIN";
 
-/// Payload sent by an agent hook/plugin/mod to trigger the `SuperCode` switcher.
+/// Payload sent by an agent hook/plugin/mod to trigger the `X-Code` switcher.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookRequest {
     pub command: String,

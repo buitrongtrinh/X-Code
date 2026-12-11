@@ -36,7 +36,7 @@ flowchart LR
     T --> EXEC["exec &lt;target&gt; --resume &lt;new-id&gt;"]
 ```
 
-### 2.1. Mô hình Trait cốt lõi (`crates/supercode-core/src/traits.rs`)
+### 2.1. Mô hình Trait cốt lõi (`crates/x-code-core/src/traits.rs`)
 
 Tách bạch hoàn toàn giữa định dạng native, ngữ nghĩa chuyển đổi và tầng I/O ổ đĩa:
 
@@ -54,7 +54,7 @@ Tách bạch hoàn toàn giữa định dạng native, ngữ nghĩa chuyển đ�
 
 > Xem đặc tả chi tiết đầy đủ tại [CANONICAL_IR.md](./CANONICAL_IR.md) và cấu trúc từng agent tại [docs/formats/](./README.md#định-dạng-session-native-theo-từng-agent).
 
-### 3.1. Mô hình dữ liệu chuẩn hóa (`crates/supercode-core/src/ir.rs`)
+### 3.1. Mô hình dữ liệu chuẩn hóa (`crates/x-code-core/src/ir.rs`)
 
 Mọi lịch sử hội thoại từ 4 agent được chuẩn hóa về quy ước thống nhất (theo cấu trúc block kiểu Anthropic):
 
@@ -163,7 +163,7 @@ SuperCode/
 │       ├── command-code.md
 │       └── opencode.md
 ├── crates/
-│   ├── supercode-core/       # Pure lib: IR, 4 Traits, Handoff Filter, Tree, 4 Harnesses
+│   ├── x-code-core/          # Pure lib: IR, 4 Traits, Handoff Filter, Tree, 4 Harnesses
 │   │   └── src/
 │   │       ├── lib.rs
 │   │       ├── error.rs
@@ -178,12 +178,12 @@ SuperCode/
 │   │           ├── codex.rs
 │   │           ├── opencode.rs
 │   │           └── command_code.rs
-│   └── supercode-cli/        # Binaries `supercode` & `sc`: CLI, Agent Registry, PTY, Ratatui Dashboard
+│   └── x-code-cli/           # Binaries `x-code` & `xc`: CLI, Agent Registry, PTY, Ratatui Dashboard
 │       └── src/
 │           ├── lib.rs
 │           ├── bin/
-│           │   ├── supercode.rs
-│           │   └── sc.rs
+│           │   ├── x-code.rs
+│           │   └── xc.rs
 │           ├── agents.rs       # Parallel $PATH & version health check
 │           ├── pty.rs          # portable-pty supervisor + Ctrl+] hot-switch
 │           ├── tui.rs          # Vertical Agent Launcher + Sessions Hub
@@ -196,6 +196,6 @@ SuperCode/
 
 ## 6. Quyết định kiến trúc đã chốt
 
-1. **Standalone `supercode-core`:** Tự viết mới hoàn toàn cho 4 agent (**Claude Code, Codex CLI, OpenCode, Command Code**) để kiểm soát 100% IR, `HandoffPolicy`, và giữ dependency tối giản.
+1. **Standalone `x-code-core`:** Tự viết mới hoàn toàn cho 4 agent (**Claude Code, Codex CLI, OpenCode, Command Code**) để kiểm soát 100% IR, `HandoffPolicy`, và giữ dependency tối giản.
 2. **Clean Handoff mặc định & Zero-duplication same-agent:** Giữ User prompts, Assistant replies, và Core Edits/Execution (`Write`, `Edit`, `MultiEdit`, `Bash`, `Read`); loại bỏ hoàn toàn `Thinking` và `MCP/Custom/Subagent` tools; không convert thừa khi mở lại trên chính agent nguồn.
 3. **Không chạy daemon ngầm:** Hai binary `supercode` & `sc` + thin `.md` wrappers cho `/superresume` cài qua `supercode install`, hot-switch trực tiếp bằng PTY supervisor.

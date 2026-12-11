@@ -21,7 +21,7 @@ use crossterm::terminal::{
     enable_raw_mode,
 };
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
-use supercode_core::HarnessId;
+use x_code_core::HarnessId;
 
 use crate::hook::SessionRuntime;
 use crate::ipc::{HookAction, HookRequest, HubSocket};
@@ -1088,7 +1088,7 @@ mod tests {
 
         assert!(super::contains_completed_x_resume(b"/x-resume "));
         assert!(!super::contains_completed_x_resume(
-            "┃ /x-resume Open the SuperCode cross-agent session switcher".as_bytes()
+            "┃ /x-resume Open the X-Code cross-agent session switcher".as_bytes()
         ));
     }
 }

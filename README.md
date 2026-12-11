@@ -1,11 +1,12 @@
-```text
-██▄  ▄██         ▄█████▄                  ██
- ▀████▀   ▄▄▄▄  ██    ▀▀   ▄█▀▀█▄    ▄█▀▀▀██   ▄█▀▀█▄
- ▄████▄   ▀▀▀▀  ██    ▄▄  ██    ██  ██    ██  ██▀▀▀▀▀▀
-██▀  ▀██         ▀█████▀   ▀█▄▄█▀    ▀█▄▄▄██   ▀█▄▄█▀
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg" />
+    <img alt="X-Code — Cross-Agent Coding Launcher · /x-resume" src="assets/logo-dark.svg" width="680" />
+  </picture>
+</p>
 
-# X-Code (`supercode` / `sc`)
+# X-Code (`x-code` / `xc`)
 
 **Universal Coding Agent Launcher & Cross-Agent Session Hub — built in Rust.**
 
@@ -15,10 +16,10 @@ Launch, manage, inspect, and seamlessly resume across your local coding agents (
 
 ## Key Capabilities
 
-- **Unified Dashboard TUI (`supercode` / `sc`)**: Vertical Agent Launcher (auto-detects installed binaries, versions, and per-repo session counts), exact-CWD / global session filter with `nucleo-matcher` fuzzy search, live Clean Handoff preview, and quick selection (`1`–`5`).
+- **Unified Dashboard TUI (`x-code` / `xc`)**: Vertical Agent Launcher (auto-detects installed binaries, versions, and per-repo session counts), exact-CWD / global session filter with `nucleo-matcher` fuzzy search, live Clean Handoff preview, and quick selection (`1`–`5`).
 - **Zero-Duplication Native Resume**: Opening a session in its original agent resumes natively in place (`(native · no copy)`) without writing extra files.
 - **Cross-Agent Clean Handoff**: Moving a session from one agent to another carries over user prompts, assistant conclusions, inline images, and core coding tools (`Write`, `Edit`, `MultiEdit`, `Patch`, `Bash`, `Read`), while stripping internal thinking/reasoning signatures and agent-specific MCP noise.
-- **PTY `/x-resume` Hot-Switch (`SUPERCODE_SOCK`)**: Agents launched via `supercode` or `sc run <agent>` run inside a managed PTY supervisor with transient runtime hook/plugin/mod injection (zero user config pollution). Type **`/x-resume`** at any time inside a running agent to pause it cleanly, pop open the X-Code Dashboard (pre-selecting the active session), and return or hot-switch to another agent/session.
+- **PTY `/x-resume` Hot-Switch (`SUPERCODE_SOCK`)**: Agents launched via `x-code` or `xc run <agent>` run inside a managed PTY supervisor with transient runtime hook/plugin/mod injection (zero user config pollution). Type **`/x-resume`** at any time inside a running agent to pause it cleanly, pop open the X-Code Dashboard (pre-selecting the active session), and return or hot-switch to another agent/session.
 
 ---
 
@@ -32,7 +33,7 @@ Launch, manage, inspect, and seamlessly resume across your local coding agents (
 | **Command Code** | `cmd` | `>=1.93.5` (`1.94.0`) | `~/.commandcode/projects/<slug>/<id>.jsonl` (+ `.meta.json`) | `cmd --session <path>` |
 | **Antigravity** | `agy` | `>=1.5.0` (`1.5.27`) | `~/.gemini/antigravity-cli/` | `agy --resume <id>` |
 
-All cross-agent conversions are **non-destructive**: X-Code (`supercode` / `sc`) always mints a brand-new native session in the target store and never modifies the source session.
+All cross-agent conversions are **non-destructive**: X-Code (`x-code` / `xc`) always mints a brand-new native session in the target store and never modifies the source session.
 
 ---
 
@@ -42,8 +43,8 @@ Requires Rust stable (`rustc` 1.85+ / Edition 2024):
 
 ```bash
 cargo build --release
-# Install `supercode` and `sc` into ~/.cargo/bin/
-cargo install --path crates/supercode-cli
+# Install `x-code` and `xc` into ~/.cargo/bin/
+cargo install --path crates/x-code-cli
 ```
 
 ---
@@ -53,13 +54,13 @@ cargo install --path crates/supercode-cli
 ### Unified Dashboard TUI (Terminal)
 
 ```bash
-supercode               # Open Dashboard filtered to current directory
-sc                      # Short alias
-supercode --all         # Include sessions across all directories
+x-code                  # Open Dashboard filtered to current directory
+xc                      # Short alias
+x-code --all            # Include sessions across all directories
 ```
 
 Inside the Dashboard:
-- **Agent Launcher (`supercode` / `sc`)**: vertical 5-agent list (`Claude Code`, `Codex CLI`, `OpenCode`, `Command Code`, `Antigravity`) showing live status, version, binary path, and session counts (`here · all`). Press `↑`/`↓` + `Enter` or `1`–`5` to open the Sessions Hub for the selected agent.
+- **Agent Launcher (`x-code` / `xc`)**: vertical 5-agent list (`Claude Code`, `Codex CLI`, `OpenCode`, `Command Code`, `Antigravity`) showing live status, version, binary path, and session counts (`here · all`). Press `↑`/`↓` + `Enter` or `1`–`5` to open the Sessions Hub for the selected agent.
 - **Cross-Agent Sessions Hub (opened from the Launcher or via `/x-resume` inside any wrapped agent)**: lists sessions across all coding agents in the current directory (`Tab` toggles **All Directories**), pre-selecting the active session:
   - `1`–`5` switches the target agent (`Claude Code`, `Codex CLI`, `OpenCode`, `Command Code`, `Antigravity`)
   - `/` focuses fuzzy search (`nucleo-matcher`)
@@ -73,29 +74,29 @@ Inside the Dashboard:
 
 ```bash
 # Check installed agents, paths, versions, and session counts
-supercode agents
-supercode agents --json
+x-code agents
+x-code agents --json
 
 # Launch an agent directly inside the PTY hot-switch wrapper
-sc run claude
-sc run codex -- --model o3
-sc run opencode --direct      # Bypass PTY wrapper and exec directly
+xc run claude
+xc run codex -- --model o3
+xc run opencode --direct      # Bypass PTY wrapper and exec directly
 
 # List discovered sessions
-supercode list
-supercode list --all --from claude --json
+x-code list
+x-code list --all --from claude --json
 
 # Open a session in target agent (native if same agent, Clean Handoff if cross-agent)
-supercode continue latest --to codex
-supercode continue <session-id-or-prefix> --to claude
+x-code continue latest --to codex
+x-code continue <session-id-or-prefix> --to claude
 
 # Convert only (writes new native session & prints resume command)
-supercode convert <id> --to opencode
-supercode convert <id> --to cmd --json
+x-code convert <id> --to opencode
+x-code convert <id> --to cmd --json
 
 # Export Clean Handoff transcript (Markdown or JSON)
-supercode export latest --format markdown
-supercode export <id> --format json
+x-code export latest --format markdown
+x-code export <id> --format json
 
 # Clean Handoff flags (available on convert / continue / export)
 #   --edits-only            Drop Read calls too; keep only Write/Edit/Patch/Bash
@@ -103,17 +104,17 @@ supercode export <id> --format json
 #   --keep-non-core-tools   Retain MCP / custom tool calls
 
 # Shell completions
-supercode completion zsh > _supercode
-supercode completion bash > supercode.bash
-supercode completion fish > supercode.fish
+x-code completion zsh > _x-code
+x-code completion bash > x-code.bash
+x-code completion fish > x-code.fish
 ```
 
 ---
 
 ## Workspace Layout
 
-- [crates/supercode-core](crates/supercode-core) — Canonical IR (`ir.rs`), 4 core traits (`traits.rs`), DAG branch linearizer (`tree.rs`), Clean Handoff sanitizer (`handoff.rs`), 5 native codecs/stores (`harness/`), and multi-agent local discovery (`local.rs`).
-- [crates/supercode-cli](crates/supercode-cli) — Unified `supercode` / `sc` binaries with Clap CLI (`lib.rs`, `bin/`), agent registry (`agents.rs`), Unix-socket IPC (`ipc.rs`), runtime hook/plugin/mod injector & bridge (`hook.rs`), PTY hot-switch supervisor (`pty.rs`), Ratatui Unified Dashboard (`tui.rs`), and direct launcher (`exec.rs`).
+- [crates/x-code-core](crates/x-code-core) — Canonical IR (`ir.rs`), 4 core traits (`traits.rs`), DAG branch linearizer (`tree.rs`), Clean Handoff sanitizer (`handoff.rs`), 5 native codecs/stores (`harness/`), and multi-agent local discovery (`local.rs`).
+- [crates/x-code-cli](crates/x-code-cli) — Unified `x-code` / `xc` binaries with Clap CLI (`lib.rs`, `bin/x-code.rs`, `bin/xc.rs`), agent registry (`agents.rs`), Unix-socket IPC (`ipc.rs`), runtime hook/plugin/mod injector & bridge (`hook.rs`), PTY hot-switch supervisor (`pty.rs`), Ratatui Unified Dashboard (`tui.rs`), and direct launcher (`exec.rs`).
 - [docs/DESIGN.md](docs/DESIGN.md) & [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) — Architecture specification and implementation plan.
 
 ## License

@@ -83,7 +83,7 @@ impl HarnessId {
         }
     }
 
-    /// Latest agent CLI version verified against `SuperCode` codecs & stores.
+    /// Latest agent CLI version verified against `X-Code` codecs & stores.
     #[must_use]
     pub const fn verified_version(self) -> &'static str {
         match self {

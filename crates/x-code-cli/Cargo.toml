@@ -1,17 +1,17 @@
 [package]
-name = "supercode-cli"
-description = "SuperCode — Universal Coding Agent Launcher & Cross-Agent Session Hub."
+name = "x-code-cli"
+description = "X-Code — Universal Coding Agent Launcher & Cross-Agent Session Hub."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "supercode"
-path = "src/bin/supercode.rs"
+name = "x-code"
+path = "src/bin/x-code.rs"
 
 [[bin]]
-name = "sc"
-path = "src/bin/sc.rs"
+name = "xc"
+path = "src/bin/xc.rs"
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
@@ -23,7 +23,7 @@ portable-pty = "0.9"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-supercode-core = { path = "../supercode-core" }
+x-code-core = { path = "../x-code-core" }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["event", "process"] }

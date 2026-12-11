@@ -1,6 +1,6 @@
 # Định dạng Session — Command Code
 
-> Đối chiếu từ `crates/supercode-core/src/harness/command_code.rs` và `crates/supercode-core/tests/parsers.rs`.
+> Đối chiếu từ `crates/x-code-core/src/harness/command_code.rs` và `crates/x-code-core/tests/parsers.rs`.
 > Phiên bản hỗ trợ: `>= 1.93.5` (verified: `1.94.0`).
 
 ---

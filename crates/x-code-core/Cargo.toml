@@ -1,6 +1,6 @@
 [package]
-name = "supercode-core"
-description = "Core IR, Clean Handoff sanitizer, and native session codecs/stores for SuperCode."
+name = "x-code-core"
+description = "Core IR, Clean Handoff sanitizer, and native session codecs/stores for X-Code."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

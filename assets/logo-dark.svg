@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 164" width="700" height="164" role="img" aria-label="X-Code — Cross-Agent Coding Launcher · /x-resume">
+  <g fill="#22d3ee" shape-rendering="crispEdges">
+    <rect x="26" y="20" width="24" height="12" />
+    <rect x="98" y="20" width="24" height="12" />
+    <rect x="26" y="32" width="36" height="12" />
+    <rect x="86" y="32" width="36" height="12" />
+    <rect x="38" y="44" width="72" height="12" />
+    <rect x="50" y="56" width="48" height="24" />
+    <rect x="38" y="80" width="72" height="12" />
+    <rect x="26" y="92" width="36" height="12" />
+    <rect x="86" y="92" width="36" height="12" />
+    <rect x="26" y="104" width="24" height="12" />
+    <rect x="98" y="104" width="24" height="12" />
+  </g>
+  <g fill="#6e7681" shape-rendering="crispEdges">
+    <rect x="146" y="56" width="48" height="24" />
+  </g>
+  <g fill="#f0f6fc" shape-rendering="crispEdges">
+    <rect x="242" y="20" width="60" height="12" />
+    <rect x="530" y="20" width="24" height="96" />
+    <rect x="230" y="32" width="84" height="12" />
+    <rect x="218" y="44" width="24" height="48" />
+    <rect x="290" y="44" width="24" height="12" />
+    <rect x="362" y="44" width="48" height="12" />
+    <rect x="482" y="44" width="48" height="12" />
+    <rect x="602" y="44" width="48" height="12" />
+    <rect x="350" y="56" width="24" height="12" />
+    <rect x="398" y="56" width="24" height="12" />
+    <rect x="470" y="56" width="24" height="12" />
+    <rect x="590" y="56" width="24" height="12" />
+    <rect x="638" y="56" width="24" height="12" />
+    <rect x="338" y="68" width="24" height="24" />
+    <rect x="410" y="68" width="24" height="24" />
+    <rect x="458" y="68" width="24" height="24" />
+    <rect x="578" y="68" width="96" height="12" />
+    <rect x="290" y="80" width="24" height="12" />
+    <rect x="578" y="80" width="24" height="12" />
+    <rect x="230" y="92" width="84" height="12" />
+    <rect x="350" y="92" width="24" height="12" />
+    <rect x="398" y="92" width="24" height="12" />
+    <rect x="470" y="92" width="24" height="12" />
+    <rect x="590" y="92" width="24" height="12" />
+    <rect x="638" y="92" width="24" height="12" />
+    <rect x="242" y="104" width="60" height="12" />
+    <rect x="362" y="104" width="48" height="12" />
+    <rect x="482" y="104" width="48" height="12" />
+    <rect x="602" y="104" width="48" height="12" />
+  </g>
+  <text x="350" y="146" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="14" letter-spacing="0.4">Cross-Agent Coding Launcher · /x-resume</text>
+</svg>

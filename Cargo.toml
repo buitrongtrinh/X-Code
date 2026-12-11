@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/supercode-core", "crates/supercode-cli"]
-default-members = ["crates/supercode-cli"]
+members = ["crates/x-code-core", "crates/x-code-cli"]
+default-members = ["crates/x-code-cli"]
 
 [workspace.package]
 version = "0.1.0"

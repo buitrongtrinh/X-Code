@@ -1,6 +1,6 @@
 //! Clean Handoff Sanitizer.
 //!
-//! Applies `SuperCode`'s human-like handoff philosophy to a canonical
+//! Applies `X-Code`'s human-like handoff philosophy to a canonical
 //! [`Transcript<Common>`]:
 //! - Keeps user prompts, assistant prose, images, and core coding actions
 //!   (`Write`, `Edit`, `MultiEdit`, `Patch`, `Bash`, and optionally `Read`).

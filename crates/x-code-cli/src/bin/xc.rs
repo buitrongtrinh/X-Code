@@ -1,3 +1,3 @@
 fn main() -> std::process::ExitCode {
-    supercode_cli::main_entry()
+    x_code_cli::main_entry()
 }

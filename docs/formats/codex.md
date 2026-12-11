@@ -1,6 +1,6 @@
 # Định dạng Session — Codex CLI
 
-> Đối chiếu từ `crates/supercode-core/src/harness/codex.rs` và `crates/supercode-core/tests/parsers.rs`.
+> Đối chiếu từ `crates/x-code-core/src/harness/codex.rs` và `crates/x-code-core/tests/parsers.rs`.
 > Phiên bản hỗ trợ: `>= 0.149.0` (verified: `0.173.0`).
 
 ---

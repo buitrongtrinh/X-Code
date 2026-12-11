@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use supercode_core::WrittenSession;
+use x_code_core::WrittenSession;
 
 use crate::pty::LaunchSpec;
 

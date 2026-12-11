@@ -1,6 +1,6 @@
 # Định dạng Session — OpenCode
 
-> Đối chiếu từ `crates/supercode-core/src/harness/opencode.rs` và `crates/supercode-core/tests/parsers.rs`.
+> Đối chiếu từ `crates/x-code-core/src/harness/opencode.rs` và `crates/x-code-core/tests/parsers.rs`.
 > Phiên bản hỗ trợ: `>= 2.0.0` (verified: `2.4.4`).
 
 ---

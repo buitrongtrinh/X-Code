@@ -28,11 +28,11 @@ use ratatui::widgets::{
     Block as UiBlock, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph,
     Wrap,
 };
-use supercode_core::{Block, HandoffPolicy, HarnessId, LocalSession, Role, Tool};
+use x_code_core::{Block, HandoffPolicy, HarnessId, LocalSession, Role, Tool};
 
 use crate::agents::{AgentInfo, refresh_agent_counts};
 
-/// Outcome selected by the user inside the `SuperCode` Unified Dashboard.
+/// Outcome selected by the user inside the `X-Code` Unified Dashboard.
 #[derive(Debug, Clone)]
 pub enum DashboardAction {
     LaunchNew(HarnessId),
@@ -300,7 +300,7 @@ impl AppState {
     }
 
     fn refresh(&mut self) {
-        self.all_sessions = supercode_core::discover_all();
+        self.all_sessions = x_code_core::discover_all();
         refresh_agent_counts(
             &mut self.agents,
             &self.all_sessions,
@@ -344,7 +344,7 @@ fn cleanup_dashboard_screen(writer: &mut impl io::Write, use_alt_screen: bool) {
     }
 }
 
-/// Runs the fullscreen `SuperCode` Unified Dashboard TUI.
+/// Runs the fullscreen `X-Code` Unified Dashboard TUI.
 pub fn run_dashboard(
     agents: Vec<AgentInfo>,
     all_sessions: Vec<LocalSession>,
@@ -1886,10 +1886,7 @@ fn strip_markdown_inline(raw: &str) -> String {
     parts.join(" ")
 }
 
-fn extract_preview_entries(
-    body: &[supercode_core::Message],
-    max_entries: usize,
-) -> Vec<PreviewEntry> {
+fn extract_preview_entries(body: &[x_code_core::Message], max_entries: usize) -> Vec<PreviewEntry> {
     let mut entries: Vec<PreviewEntry> = Vec::new();
 
     for msg in body {
@@ -1962,7 +1959,7 @@ fn extract_preview_entries(
 }
 
 fn render_preview_snapshot(
-    transcript: &supercode_core::Transcript<supercode_core::Common>,
+    transcript: &x_code_core::Transcript<x_code_core::Common>,
 ) -> PreviewSnapshot {
     const MAX_PREVIEW_ENTRIES: usize = 30;
 
@@ -2050,7 +2047,7 @@ mod tests {
     #[test]
     fn render_preview_snapshot_extracts_single_line_qa_pairs() {
         let now = Utc::now();
-        let meta = supercode_core::Meta {
+        let meta = x_code_core::Meta {
             id: "sess-preview-test".to_string(),
             source_harness: Some(HarnessId::ClaudeCode),
             timestamp: now,
@@ -2062,7 +2059,7 @@ mod tests {
         };
         let mut body = Vec::new();
         for idx in 0..34 {
-            body.push(supercode_core::Message {
+            body.push(x_code_core::Message {
                 role: if idx % 2 == 0 {
                     Role::User
                 } else {
@@ -2076,7 +2073,7 @@ mod tests {
                 stop_reason: None,
             });
         }
-        body.push(supercode_core::Message {
+        body.push(x_code_core::Message {
             role: Role::User,
             content: vec![Block::Text {
                 text: "<command-message>fix</command-message>\nline two".to_string(),
@@ -2085,7 +2082,7 @@ mod tests {
             model: None,
             stop_reason: None,
         });
-        body.push(supercode_core::Message {
+        body.push(x_code_core::Message {
             role: Role::Assistant,
             content: vec![Block::ToolUse {
                 id: "call_1".to_string(),
@@ -2099,18 +2096,18 @@ mod tests {
             model: None,
             stop_reason: None,
         });
-        body.push(supercode_core::Message {
+        body.push(x_code_core::Message {
             role: Role::User,
             content: vec![Block::ToolResult {
                 tool_use_id: "call_1".to_string(),
-                content: supercode_core::ToolOutput::Text("ok".to_string()),
+                content: x_code_core::ToolOutput::Text("ok".to_string()),
                 is_error: false,
             }],
             timestamp: now,
             model: None,
             stop_reason: None,
         });
-        body.push(supercode_core::Message {
+        body.push(x_code_core::Message {
             role: Role::Assistant,
             content: vec![Block::Text {
                 text: "### **first** `line`\n- second line".to_string(),
@@ -2120,7 +2117,7 @@ mod tests {
             stop_reason: None,
         });
 
-        let transcript = supercode_core::Transcript::new(meta, body);
+        let transcript = x_code_core::Transcript::new(meta, body);
         let snap = render_preview_snapshot(&transcript);
         assert!(snap.entries.len() <= 30);
         assert_eq!(snap.turn_count, 38);

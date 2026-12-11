@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use supercode_core::HarnessId;
+use x_code_core::HarnessId;
 
 use crate::ipc::{
     HookRequest, HubSocket, SUPERCODE_BIN_ENV, SUPERCODE_SOCK_ENV, send_hook_request_from_env,
@@ -21,10 +21,10 @@ use crate::ipc::{
 
 static NEXT_RUNTIME_SEQ: AtomicU64 = AtomicU64::new(0);
 
-const BLOCK_REASON: &str = "Handled by SuperCode (/x-resume)";
+const BLOCK_REASON: &str = "Handled by X-Code (/x-resume)";
 const MANAGED_MARKER: &str = "<!-- supercode:x-resume -->";
 const OLD_MANAGED_MARKER: &str = "<!-- supercode:resume-x -->";
-const SAFE_FALLBACK_TEXT: &str = "This slash command is handled by SuperCode (`sc`). If you are reading this as a prompt, this agent was not launched via `sc`. Do NOT run `sc`, do NOT run shell probes, and do NOT open any new terminal window (such as ptyxis). Simply tell the user to launch this agent through `sc` to use `/x-resume`.";
+const SAFE_FALLBACK_TEXT: &str = "This slash command is handled by X-Code (`x-code` / `xc`). If you are reading this as a prompt, this agent was not launched via `x-code` (`xc`). Do NOT run `x-code` or `xc`, do NOT run shell probes, and do NOT open any new terminal window (such as ptyxis). Simply tell the user to launch this agent through `x-code` or `xc` to use `/x-resume`.";
 
 /// Extra CLI arguments and environment variables injected into the spawned child agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +146,7 @@ impl SessionRuntime {
     /// Creates an isolated runtime dir, binds `SUPERCODE_SOCK`, and prepares hook injection
     /// for `harness`.
     pub fn prepare(harness: HarnessId) -> Result<Self, String> {
-        let lease_root = std::env::temp_dir().join("supercode-leases");
+        let lease_root = std::env::temp_dir().join("x-code-leases");
         let lease = match harness {
             HarnessId::ClaudeCode => resolve_claude_config_dir()
                 .and_then(|cfg_dir| ensure_claude_command_file(&cfg_dir).ok())
@@ -201,7 +201,7 @@ impl Drop for SessionRuntime {
 
 fn create_runtime_dir() -> Result<PathBuf, String> {
     let seq = NEXT_RUNTIME_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("supercode-hub-{}-{seq}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("x-code-hub-{}-{seq}", std::process::id()));
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("failed to create runtime dir {}: {e}", dir.display()))?;
     #[cfg(unix)]
@@ -216,7 +216,7 @@ fn resolve_supercode_bin() -> String {
     std::env::current_exe()
         .ok()
         .filter(|p| p.is_file())
-        .map_or_else(|| "supercode".to_string(), |p| p.display().to_string())
+        .map_or_else(|| "x-code".to_string(), |p| p.display().to_string())
 }
 
 /// Generates transient hook/plugin/mod files and launch arguments for `harness`
@@ -303,7 +303,7 @@ pub fn ensure_antigravity_skill_file(config_dir: &Path) -> Result<PathBuf, Strin
     let skill_md = format!(
         "---\n\
          name: x-resume\n\
-         description: Open the SuperCode cross-agent session switcher\n\
+         description: Open the X-Code cross-agent session switcher\n\
          ---\n\n\
          {MANAGED_MARKER}\n\
          {SAFE_FALLBACK_TEXT}\n"
@@ -338,7 +338,7 @@ fn ensure_managed_command_file(
     };
     let cmd_md = format!(
         "---\n\
-         description: Open the SuperCode cross-agent session switcher\n\
+         description: Open the X-Code cross-agent session switcher\n\
          {extra_frontmatter}\
          ---\n\n\
          {MANAGED_MARKER}\n\
@@ -350,7 +350,7 @@ fn ensure_managed_command_file(
 }
 
 /// Ensures `<claude_config_dir>/commands/x-resume.md` exists while a `ClaudeCode`
-/// `SuperCode` session is active, preserving unmanaged user files.
+/// `X-Code` session is active, preserving unmanaged user files.
 pub fn ensure_claude_command_file(claude_config_dir: &Path) -> Result<PathBuf, String> {
     ensure_managed_command_file(claude_config_dir, true)
 }
@@ -380,7 +380,7 @@ fn build_opencode_command_config(existing: Option<&str>) -> Result<String, Strin
         cmd_map.insert(
             "x-resume".to_string(),
             json!({
-                "description": "Open the SuperCode cross-agent session switcher",
+                "description": "Open the X-Code cross-agent session switcher",
                 "template": SAFE_FALLBACK_TEXT
             }),
         );
@@ -429,7 +429,7 @@ fn inject_command_code(runtime_dir: &Path) -> Result<Vec<String>, String> {
     let mod_src = r#"import { spawnSync } from "node:child_process";
 
 function triggerSuperCode(cwd?: string, sessionId?: string): void {
-  const bin = process.env.SUPERCODE_BIN || "supercode";
+  const bin = process.env.SUPERCODE_BIN || "x-code";
   const args = ["hook-bridge", "--harness", "cmd", "--trigger", "--cwd", cwd || process.cwd()];
   if (sessionId) {
     args.push("--session-id", sessionId);
@@ -443,10 +443,10 @@ export default function (cmd: {
 }) {
   cmd.addCommand?.({
     name: "x-resume",
-    description: "Open the SuperCode cross-agent session switcher",
+    description: "Open the X-Code cross-agent session switcher",
     handler: (ctx?: { cwd?: string }) => {
       triggerSuperCode(ctx?.cwd);
-      return { message: "Returned from SuperCode" };
+      return { message: "Returned from X-Code" };
     },
   });
 
@@ -456,7 +456,7 @@ export default function (cmd: {
       const first = raw.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
       if (first === "/x-resume") {
         triggerSuperCode();
-        return { action: "handled", message: "Returned from SuperCode" };
+        return { action: "handled", message: "Returned from X-Code" };
       }
       return { action: "continue" };
     },
@@ -479,7 +479,7 @@ fn shell_quote(raw: &str) -> String {
     format!("'{escaped}'")
 }
 
-/// Returns `true` when `prompt` invokes `/x-resume` (or `/supercode:x-resume`).
+/// Returns `true` when `prompt` invokes `/x-resume` (or `/x-code:x-resume` / `/xcode:x-resume` / `/supercode:x-resume`).
 #[must_use]
 pub fn is_x_resume_prompt(prompt: &str) -> bool {
     let Some(first) = prompt.split_whitespace().next() else {
@@ -487,11 +487,11 @@ pub fn is_x_resume_prompt(prompt: &str) -> bool {
     };
     matches!(
         first.to_ascii_lowercase().as_str(),
-        "/x-resume" | "/supercode:x-resume"
+        "/x-resume" | "/x-code:x-resume" | "/xcode:x-resume" | "/supercode:x-resume"
     )
 }
 
-/// Arguments for the hidden `supercode hook-bridge` subcommand.
+/// Arguments for the hidden `x-code hook-bridge` subcommand.
 #[derive(Debug, Clone)]
 pub struct HookBridgeArgs {
     pub harness: HarnessId,
@@ -563,7 +563,7 @@ pub fn handle_prompt_json(
     }
 }
 
-/// Entrypoint for `supercode hook-bridge`.
+/// Entrypoint for `x-code hook-bridge`.
 pub fn run_hook_bridge(args: &HookBridgeArgs) -> Result<ExitCode, String> {
     let sock = sock_path_from_env();
 
@@ -622,6 +622,8 @@ mod tests {
     fn prompt_matcher_accepts_x_resume_variants_only() {
         assert!(is_x_resume_prompt("/x-resume"));
         assert!(is_x_resume_prompt("  /X-Resume  "));
+        assert!(is_x_resume_prompt("/x-code:x-resume"));
+        assert!(is_x_resume_prompt("/xcode:x-resume"));
         assert!(is_x_resume_prompt("/supercode:x-resume"));
         assert!(is_x_resume_prompt("/x-resume extra args"));
 

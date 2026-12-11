@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde::Serialize;
-use supercode_core::{HarnessId, LocalSession};
+use x_code_core::{HarnessId, LocalSession};
 
 /// Runtime health & capability summary for one supported local coding agent.
 #[derive(Debug, Clone, Serialize)]

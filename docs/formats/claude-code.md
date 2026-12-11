@@ -1,6 +1,6 @@
 # Định dạng Session — Claude Code
 
-> Đối chiếu từ `crates/supercode-core/src/harness/claude_code.rs` và `crates/supercode-core/tests/parsers.rs`.
+> Đối chiếu từ `crates/x-code-core/src/harness/claude_code.rs` và `crates/x-code-core/tests/parsers.rs`.
 > Phiên bản hỗ trợ: `>= 2.1.0` (verified: `2.1.335`).
 
 ---

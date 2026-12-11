@@ -1,6 +1,6 @@
 # X-Code — Tài liệu Kỹ thuật
 
-Thư mục `docs/` chứa đặc tả kiến trúc, mô hình **Canonical IR (`Transcript<Common>`)**, và cấu trúc lưu trữ session native của 4 coding agent được hỗ trợ trong `supercode-core`.
+Thư mục `docs/` chứa đặc tả kiến trúc, mô hình **Canonical IR (`Transcript<Common>`)**, và cấu trúc lưu trữ session native của 4 coding agent được hỗ trợ trong `x-code-core`.
 
 ---
 

@@ -1,4 +1,4 @@
-//! `supercode-core` — Canonical IR, Clean Handoff sanitizer, and full native
+//! `x-code-core` — Canonical IR, Clean Handoff sanitizer, and full native
 //! session codecs & stores for **Claude Code**, **Codex CLI**, **`OpenCode`**,
 //! and **Command Code**.
 

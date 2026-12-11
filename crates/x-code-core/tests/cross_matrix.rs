@@ -1,16 +1,16 @@
 #![allow(clippy::unwrap_used, clippy::too_many_lines)]
 
 use serde_json::json;
-use supercode_core::harness::antigravity::{Antigravity, AntigravityStore};
-use supercode_core::harness::claude_code::{ClaudeCode, ClaudeStore};
-use supercode_core::harness::codex::{Codex, CodexStore};
-use supercode_core::harness::command_code::{CommandCode, CommandCodeStore};
-use supercode_core::harness::opencode::{OpenCode, OpenCodeStore};
-use supercode_core::{
+use tempfile::tempdir;
+use x_code_core::harness::antigravity::{Antigravity, AntigravityStore};
+use x_code_core::harness::claude_code::{ClaudeCode, ClaudeStore};
+use x_code_core::harness::codex::{Codex, CodexStore};
+use x_code_core::harness::command_code::{CommandCode, CommandCodeStore};
+use x_code_core::harness::opencode::{OpenCode, OpenCodeStore};
+use x_code_core::{
     Block, Common, FromCommon, HandoffPolicy, HarnessId, Message, Meta, Role, SessionReader,
     SessionWriter, StopReason, TextSerializer, Tool, ToolOutput, Transcript, parse_for_handoff,
 };
-use tempfile::tempdir;
 
 fn rich_source_transcript() -> Transcript<Common> {
     let ts = chrono::DateTime::parse_from_rfc3339("2026-09-01T10:00:00Z")
@@ -252,7 +252,7 @@ fn full_4x4_cross_agent_conversion_matrix_preserves_clean_handoff() {
 fn all_four_stores_save_non_destructively_and_rediscover_sessions() {
     let dir = tempdir().unwrap();
     let policy = HandoffPolicy::clean_handoff();
-    let clean = supercode_core::handoff::apply(&rich_source_transcript(), &policy);
+    let clean = x_code_core::handoff::apply(&rich_source_transcript(), &policy);
     let original_id = clean.meta.id.clone();
 
     // 1. ClaudeStore
@@ -264,7 +264,7 @@ fn all_four_stores_save_non_destructively_and_rediscover_sessions() {
     assert_eq!(claude_store.discover().unwrap().len(), 2);
     let loaded_claude = claude_store.load_common(&s1.reference).unwrap();
     assert_clean_semantics(
-        &supercode_core::handoff::apply(&loaded_claude, &policy),
+        &x_code_core::handoff::apply(&loaded_claude, &policy),
         "claude_store",
     );
 
@@ -282,7 +282,7 @@ fn all_four_stores_save_non_destructively_and_rediscover_sessions() {
     );
     let loaded_codex = codex_store.load_common(&c_saved.reference).unwrap();
     assert_clean_semantics(
-        &supercode_core::handoff::apply(&loaded_codex, &policy),
+        &x_code_core::handoff::apply(&loaded_codex, &policy),
         "codex_store",
     );
 
@@ -294,7 +294,7 @@ fn all_four_stores_save_non_destructively_and_rediscover_sessions() {
     assert_eq!(oc_list.len(), 1);
     let loaded_oc = oc_store.load_common(&oc_saved.reference).unwrap();
     assert_clean_semantics(
-        &supercode_core::handoff::apply(&loaded_oc, &policy),
+        &x_code_core::handoff::apply(&loaded_oc, &policy),
         "opencode_store",
     );
 
@@ -310,7 +310,7 @@ fn all_four_stores_save_non_destructively_and_rediscover_sessions() {
     );
     let loaded_cmd = cmd_store.load_common(&cmd_saved.reference).unwrap();
     assert_clean_semantics(
-        &supercode_core::handoff::apply(&loaded_cmd, &policy),
+        &x_code_core::handoff::apply(&loaded_cmd, &policy),
         "command_code_store",
     );
 
@@ -336,7 +336,7 @@ fn all_four_stores_save_non_destructively_and_rediscover_sessions() {
     );
     let loaded_agy = agy_store.load_common(&agy_list[0].reference).unwrap();
     assert_clean_semantics(
-        &supercode_core::handoff::apply(&loaded_agy, &policy),
+        &x_code_core::handoff::apply(&loaded_agy, &policy),
         "antigravity_store",
     );
 }

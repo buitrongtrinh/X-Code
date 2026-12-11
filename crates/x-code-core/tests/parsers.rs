@@ -3,15 +3,15 @@
 use std::io::Write;
 
 use rusqlite::Connection;
-use supercode_core::harness::claude_code::{ClaudeCode, ClaudeStore};
-use supercode_core::harness::codex::{Codex, CodexStore, parse_apply_patch};
-use supercode_core::harness::command_code::{CommandCode, CommandCodeStore};
-use supercode_core::harness::opencode::{OpenCode, OpenCodeStore};
-use supercode_core::{
+use tempfile::tempdir;
+use x_code_core::harness::claude_code::{ClaudeCode, ClaudeStore};
+use x_code_core::harness::codex::{Codex, CodexStore, parse_apply_patch};
+use x_code_core::harness::command_code::{CommandCode, CommandCodeStore};
+use x_code_core::harness::opencode::{OpenCode, OpenCodeStore};
+use x_code_core::{
     Block, HandoffPolicy, HarnessId, Role, SessionReader, SessionWriter as _, Tool,
     parse_for_handoff, parse_to_common,
 };
-use tempfile::tempdir;
 
 #[test]
 fn claude_code_parses_active_branch_and_applies_clean_handoff() {
@@ -304,7 +304,7 @@ fn opencode_reads_sqlite_respects_revert_and_applies_clean_handoff() {
     assert_eq!(discovered[0].meta.title.as_deref(), Some("Refactor parser"));
 
     let raw = store.load_common(&"ses_oc_1".to_string()).unwrap();
-    let clean = supercode_core::handoff::apply(&raw, &HandoffPolicy::clean_handoff());
+    let clean = x_code_core::handoff::apply(&raw, &HandoffPolicy::clean_handoff());
 
     let texts: Vec<&str> = clean
         .body
@@ -478,7 +478,7 @@ fn opencode_v2_reads_sqlite_and_applies_clean_handoff() {
     );
 
     let raw = store.load_common(&"ses_v2_test_1".to_string()).unwrap();
-    let clean = supercode_core::handoff::apply(&raw, &HandoffPolicy::clean_handoff());
+    let clean = x_code_core::handoff::apply(&raw, &HandoffPolicy::clean_handoff());
 
     let serialized = serde_json::to_string(&clean.body).unwrap();
     assert!(!serialized.contains("internal v2 thought"));
@@ -657,7 +657,7 @@ fn codex_parses_js_exec_tools_array_outputs_and_syncs_state_db() {
 #[test]
 fn opencode_v2_filters_subagents_and_saves_direct_sqlite_with_fk() {
     use chrono::Utc;
-    use supercode_core::{Message, Meta, Transcript};
+    use x_code_core::{Message, Meta, Transcript};
 
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("opencode.db");
@@ -765,7 +765,7 @@ fn opencode_v2_filters_subagents_and_saves_direct_sqlite_with_fk() {
                 role: Role::User,
                 content: vec![Block::ToolResult {
                     tool_use_id: "c1".into(),
-                    content: supercode_core::ToolOutput::Text("all green".into()),
+                    content: x_code_core::ToolOutput::Text("all green".into()),
                     is_error: false,
                 }],
                 timestamp: Utc::now(),

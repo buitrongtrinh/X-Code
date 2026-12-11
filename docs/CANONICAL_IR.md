@@ -1,6 +1,6 @@
-# SuperCode — Đặc tả Canonical IR (`Transcript<Common>`)
+# X-Code — Đặc tả Canonical IR (`Transcript<Common>`)
 
-> Tài liệu này mô tả chính xác biểu diễn trung gian chuẩn hóa (**Canonical IR**) và tầng **Clean Handoff Sanitizer** dựa trên `crates/supercode-core/src/ir.rs`, `traits.rs`, `handoff.rs` và `tree.rs`.
+> Tài liệu này mô tả chính xác biểu diễn trung gian chuẩn hóa (**Canonical IR**) và tầng **Clean Handoff Sanitizer** dựa trên `crates/x-code-core/src/ir.rs`, `traits.rs`, `handoff.rs` và `tree.rs`.
 
 ---
 

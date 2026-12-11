@@ -1,4 +1,4 @@
-//! `supercode` (`sc`) CLI entry point — Universal Coding Agent Launcher & Session Hub.
+//! `x-code` (`xc`) CLI entry point — Universal Coding Agent Launcher & Session Hub.
 
 mod agents;
 mod exec;
@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
-use supercode_core::{
+use x_code_core::{
     HandoffPolicy, HarnessId, LocalSession, WrittenSession, discover_all, discover_for_cwd,
     render_markdown, resolve_session,
 };
@@ -31,9 +31,9 @@ use tui::{DashboardAction, DashboardConfig, InitialScreen};
 
 #[derive(Parser)]
 #[command(
-    name = "supercode",
+    name = "x-code",
     version,
-    about = "SuperCode — Universal Coding Agent Launcher & Cross-Agent Session Hub."
+    about = "X-Code — Universal Coding Agent Launcher & Cross-Agent Session Hub."
 )]
 struct Cli {
     /// Include sessions across all directories instead of filtering to the current repo/cwd.
@@ -61,7 +61,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Launch a fresh coding agent session inside `SuperCode`'s hot-switch PTY wrapper.
+    /// Launch a fresh coding agent session inside X-Code's hot-switch PTY wrapper.
     Run {
         /// Target agent (`claude`, `codex`, `opencode`, `cmd`).
         agent: HarnessId,
@@ -205,7 +205,7 @@ struct ConvertJsonOutput {
     resume_command: String,
 }
 
-/// Runs the `supercode` / `sc` CLI entrypoint and returns the process exit code.
+/// Runs the `x-code` / `xc` CLI entrypoint and returns the process exit code.
 pub fn main_entry() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
@@ -272,7 +272,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         }
         Some(Commands::Completion { shell }) => {
             let mut cmd = Cli::command();
-            clap_complete::generate(shell, &mut cmd, "supercode", &mut io::stdout());
+            clap_complete::generate(shell, &mut cmd, "x-code", &mut io::stdout());
             Ok(ExitCode::SUCCESS)
         }
         Some(Commands::HookBridge {
