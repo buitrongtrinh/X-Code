@@ -1,0 +1,38 @@
+name: Agent compat
+
+# Daily check of upstream coding-agent releases against `verified_version`.
+#   PASS -> one PR bumping verified_version, set to auto-merge once CI is green.
+#   FAIL -> one issue per agent (label: agent-compat, compat-break).
+# See scripts/agent_compat.py for the checks.
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # 08:17 Asia/Ho_Chi_Minh
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: agent-compat
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # A PAT (COMPAT_BOT_TOKEN) is needed so the bump PR triggers the CI
+      # workflow; pushes made with the default GITHUB_TOKEN do not.
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.COMPAT_BOT_TOKEN || github.token }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check upstream agents
+        env:
+          GH_TOKEN: ${{ secrets.COMPAT_BOT_TOKEN || github.token }}
+        run: python3 scripts/agent_compat.py --github
