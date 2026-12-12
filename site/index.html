@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>X-Code: resume any session in any coding agent</title>
+<meta name="description" content="X-Code is an open-source Rust CLI/TUI that lets you browse, convert and resume sessions across Claude Code, Codex CLI, OpenCode and Antigravity.">
+<meta property="og:title" content="X-Code: resume any session in any coding agent">
+<meta property="og:description" content="Browse, convert and resume coding-agent sessions across Claude Code, Codex CLI, OpenCode and Antigravity. Open source, written in Rust.">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #0b0f14;
+    --bg-2: #11161d;
+    --line: #1f2731;
+    --text: #e6edf3;
+    --sub: #9aa7b4;
+    --muted: #6e7681;
+    --accent: #22d3ee;
+    --green: #3fb950;
+    --yellow: #d29922;
+    --magenta: #d2a8ff;
+    --blue: #79c0ff;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+  /* nav */
+  nav { border-bottom: 1px solid var(--line); }
+  nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font: 600 15px var(--mono); text-decoration: none; }
+  .brand img { width: 22px; height: 22px; }
+  .nav-links { display: flex; gap: 24px; font-size: 14px; color: var(--sub); }
+  .nav-links a { text-decoration: none; }
+  .nav-links a:hover { color: var(--text); }
+
+  /* hero */
+  .hero { padding: 88px 0 56px; text-align: center; }
+  .hero .logo { width: min(520px, 90%); height: auto; }
+  h1 {
+    font-size: clamp(30px, 4.6vw, 48px);
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    margin: 36px auto 16px;
+    max-width: 760px;
+  }
+  .lead { color: var(--sub); font-size: 18px; max-width: 640px; margin: 0 auto 36px; }
+
+  .install {
+    display: inline-flex; align-items: center; gap: 12px;
+    max-width: 100%;
+    background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 12px 12px 18px;
+    font: 14px var(--mono);
+    text-align: left;
+  }
+  .install code { overflow-x: auto; white-space: nowrap; }
+  .install .prompt { color: var(--muted); user-select: none; }
+  button.copy {
+    flex: none;
+    background: transparent; color: var(--sub);
+    border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 10px; font: 12px var(--sans); cursor: pointer;
+  }
+  button.copy:hover { color: var(--text); border-color: var(--muted); }
+  .cta { display: flex; gap: 12px; justify-content: center; margin-top: 22px; flex-wrap: wrap; }
+  .btn {
+    display: inline-block; padding: 10px 18px; border-radius: 8px;
+    font-weight: 600; font-size: 14px; text-decoration: none;
+    border: 1px solid var(--line); color: var(--text);
+  }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #031418; }
+  .btn:hover { filter: brightness(1.1); }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 16px; }
+
+  /* terminal */
+  .term {
+    margin: 24px auto 0; max-width: 980px;
+    background: #0d1117; border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 30px 80px -30px rgba(34, 211, 238, 0.18);
+    overflow: hidden;
+    text-align: left;
+  }
+  .term-bar { display: flex; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .term-bar i { width: 11px; height: 11px; border-radius: 50%; background: #30363d; }
+  .term pre {
+    margin: 0; padding: 18px 22px 22px; overflow-x: auto;
+    font: 13px/1.55 var(--mono); color: var(--sub);
+  }
+  .c-a { color: var(--accent); } .c-t { color: var(--text); } .c-m { color: var(--muted); }
+  .c-g { color: var(--green); } .c-y { color: var(--yellow); } .c-p { color: var(--magenta); }
+  .c-b { color: var(--blue); } .b { font-weight: 700; }
+  .sel { background: #242834; }
+
+  /* sections */
+  section { padding: 72px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 28px; letter-spacing: -0.01em; margin: 0 0 10px; }
+  .section-lead { color: var(--sub); margin: 0 0 36px; max-width: 680px; }
+
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px;
+    padding: 22px;
+  }
+  .card h3 { margin: 0 0 8px; font-size: 16px; }
+  .card p { margin: 0; color: var(--sub); font-size: 14.5px; }
+  .card .icon { font: 18px var(--mono); color: var(--accent); margin-bottom: 12px; display: block; }
+
+  /* steps */
+  .steps { counter-reset: step; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .step { position: relative; padding: 22px 22px 22px 64px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; }
+  .step::before {
+    counter-increment: step; content: counter(step);
+    position: absolute; left: 20px; top: 20px;
+    width: 28px; height: 28px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: rgba(34, 211, 238, 0.12); color: var(--accent);
+    font: 600 13px var(--mono);
+  }
+  .step h3 { margin: 0 0 6px; font-size: 16px; }
+  .step p { margin: 0; color: var(--sub); font-size: 14.5px; }
+  code.inline { font: 13px var(--mono); background: #161b22; border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; color: var(--text); }
+
+  /* agents table */
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+  td code { font: 13px var(--mono); color: var(--sub); }
+  .pill { display: inline-block; font: 12px var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
+  .pill.ok { color: var(--green); border-color: rgba(63, 185, 80, 0.35); }
+  .pill.soon { color: var(--muted); }
+  .table-wrap { overflow-x: auto; background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; }
+  .table-wrap tr:last-child td { border-bottom: 0; }
+
+  footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--muted); font-size: 14px; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  footer a { color: var(--sub); text-decoration: none; }
+  footer a:hover { color: var(--text); }
+
+  @media (max-width: 640px) {
+    .nav-links a:not(.gh) { display: none; }
+    .hero { padding-top: 56px; }
+    .install { font-size: 12.5px; }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="favicon.svg" alt="">X-Code</a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#agents">Agents</a>
+      <a class="gh" href="https://github.com/buitrongtrinh/X-Code">GitHub ↗</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <img class="logo" src="logo.svg" alt="X-Code">
+    <h1>Resume any session in any coding agent</h1>
+    <p class="lead">
+      Browse every Claude Code, Codex, OpenCode and Antigravity session on your machine from one place, then pick it up
+      in the same agent or hand it off to another one. Nothing is uploaded: it all runs locally.
+    </p>
+
+    <div class="install">
+      <code><span class="prompt">$ </span><span id="cmd">curl -fsSL https://raw.githubusercontent.com/buitrongtrinh/X-Code/main/install.sh | sh</span></code>
+      <button class="copy" type="button" data-copy="cmd">Copy</button>
+    </div>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/buitrongtrinh/X-Code">Star on GitHub</a>
+      <a class="btn" href="https://github.com/buitrongtrinh/X-Code/releases/latest">Download a release</a>
+    </div>
+    <p class="meta">Linux &amp; macOS · x86_64 &amp; arm64 · Apache-2.0 · written in Rust</p>
+
+    <div class="term" role="img" aria-label="X-Code sessions screen in a terminal">
+      <div class="term-bar"><i></i><i></i><i></i></div>
+<pre><span class="c-a b">X-Code</span><span class="c-m"> · </span>~/projects/app<span class="c-g">  ● claude</span>                     <span class="c-m">target </span><span class="c-p b">claude</span><span class="c-m"> (1-5)   scope </span><span class="c-t">this dir</span><span class="c-m"> (tab)</span>
+<span class="c-m">────────────────────────────────────────────────────────────────────────────────────────────────</span>
+<span class="c-m b">SESSIONS 6</span>   <span class="c-m">/ filter</span>                      <span class="c-m">│</span> <span class="c-t b">Add retry logic to the HTTP client</span>
+                                           <span class="c-m">│</span> <span class="c-a">⇄ convert codex → claude</span><span class="c-m"> · 42 turns · 2h ago</span>
+  <span class="c-a b">+ </span><span class="c-t">New Claude Code session</span>                <span class="c-m">│</span> <span class="c-m">───────────────────────────────────────────────────</span>
+<span class="sel"><span class="c-a">▌ </span><span class="c-g">codex    </span><span class="c-t b">Add retry logic to the HT…</span><span class="c-m">   2h</span></span> <span class="c-m">│</span> <span class="c-a">› </span>wrap the client in exponential backoff
+<span class="c-a">  </span><span class="c-p">claude   </span><span class="c-t">Fix flaky auth test</span>       <span class="c-m">  now</span> <span class="c-m">│</span> <span class="c-m">  ↳ </span>Added RetryPolicy with jitter, max 5…
+<span class="c-a">  </span><span class="c-b">agy      </span><span class="c-t">Migrate config to TOML</span>    <span class="c-m">   1h</span> <span class="c-m">│</span> 
+<span class="c-a">  </span><span class="c-a">opencode </span><span class="c-t">Profile slow startup</span>      <span class="c-m">   3h</span> <span class="c-m">│</span> <span class="c-a">› </span>also retry on 503 and 429
+<span class="c-a">  </span><span class="c-g">codex    </span><span class="c-t">Write CLI integration tes…</span><span class="c-m">   1d</span> <span class="c-m">│</span> <span class="c-m">  ↳ </span>⚙ Edit src/http/client.rs
+<span class="c-a">  </span><span class="c-p">claude   </span><span class="c-t">Refactor storage layer</span>    <span class="c-m">   3d</span> <span class="c-m">│</span> <span class="c-m">  ↳ </span><span class="c-t">Both are retried now; tests pass.</span>
+<span class="c-m">────────────────────────────────────────────────────────────────────────────────────────────────</span>
+<span class="c-t b">↑↓</span><span class="c-m"> select</span><span class="c-m"> · </span><span class="c-t b">enter</span><span class="c-m"> open</span><span class="c-m"> · </span><span class="c-t b">/</span><span class="c-m"> filter</span><span class="c-m"> · </span><span class="c-t b">tab</span><span class="c-m"> scope</span><span class="c-m"> · </span><span class="c-t b">1-5</span><span class="c-m"> target</span><span class="c-m"> · </span><span class="c-t b">d</span><span class="c-m"> delete</span><span class="c-m"> · </span><span class="c-t b">esc</span><span class="c-m"> return</span></pre>
+    </div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <h2>One hub for all your agent sessions</h2>
+    <p class="section-lead">Each coding agent stores its history in its own format and hides it behind its own resume command. X-Code reads all of them natively.</p>
+    <div class="grid">
+      <div class="card">
+        <span class="icon">⌕</span>
+        <h3>See everything in one list</h3>
+        <p>Sessions from every installed agent, filtered to the current directory or across all projects, with fuzzy search and a live preview of the last turns.</p>
+      </div>
+      <div class="card">
+        <span class="icon">●</span>
+        <h3>Native resume, no copies</h3>
+        <p>Opening a session in the agent that created it calls that agent's own resume command. Nothing is duplicated or rewritten.</p>
+      </div>
+      <div class="card">
+        <span class="icon">⇄</span>
+        <h3>Hand off between agents</h3>
+        <p>Continue a Codex session in Claude Code (or any other pair). Prompts, answers, images and core tool calls carry over; internal reasoning and agent-specific noise are dropped.</p>
+      </div>
+      <div class="card">
+        <span class="icon">/x</span>
+        <h3>Switch without leaving</h3>
+        <p>Agents launched through X-Code run under a small PTY supervisor. Type <code class="inline">/x-resume</code> inside the agent to pause it, open the hub, and jump to another session.</p>
+      </div>
+      <div class="card">
+        <span class="icon">⛨</span>
+        <h3>Non-destructive and local</h3>
+        <p>Conversions always create a brand-new session in the target agent. The original is never modified, and no data leaves your machine.</p>
+      </div>
+      <div class="card">
+        <span class="icon">✓</span>
+        <h3>Tracks agent updates</h3>
+        <p>A daily job watches upstream releases and schema changes, so the launcher can tell you whether your agent version is verified, untested or outdated.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <p class="section-lead">Three steps, no configuration.</p>
+    <div class="steps">
+      <div class="step">
+        <h3>Install</h3>
+        <p>Run the one-line installer, or <code class="inline">cargo install</code> from source. You get two commands: <code class="inline">x-code</code> and the short alias <code class="inline">xc</code>.</p>
+      </div>
+      <div class="step">
+        <h3>Open the hub</h3>
+        <p>Run <code class="inline">xc</code> in a project. X-Code detects your installed agents and lists their sessions for this directory.</p>
+      </div>
+      <div class="step">
+        <h3>Pick and go</h3>
+        <p>Choose a target agent with <code class="inline">1</code>–<code class="inline">5</code>, select a session and press <code class="inline">enter</code>. Same agent resumes natively; a different one gets a clean handoff.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="agents">
+  <div class="wrap">
+    <h2>Supported agents</h2>
+    <p class="section-lead">Read and write support for each agent's native session store.</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Agent</th><th>Command</th><th>Session store</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Claude Code</td><td><code>claude</code></td><td><code>~/.claude/projects/…/*.jsonl</code></td><td><span class="pill ok">supported</span></td></tr>
+          <tr><td>Codex CLI</td><td><code>codex</code></td><td><code>~/.codex/sessions/…/rollout-*.jsonl</code></td><td><span class="pill ok">supported</span></td></tr>
+          <tr><td>OpenCode</td><td><code>opencode</code></td><td><code>~/.local/share/opencode/opencode.db</code></td><td><span class="pill ok">supported</span></td></tr>
+          <tr><td>Antigravity</td><td><code>agy</code></td><td><code>~/.gemini/antigravity-cli/</code></td><td><span class="pill ok">supported</span></td></tr>
+          <tr><td>Command Code</td><td><code>cmd</code></td><td><code>~/.commandcode/projects/…/*.jsonl</code></td><td><span class="pill soon">coming soon</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap" style="text-align:center">
+    <h2>Try it in 10 seconds</h2>
+    <p class="section-lead" style="margin-left:auto;margin-right:auto">Installs into <code class="inline">~/.local/bin</code> and verifies the SHA-256 checksum. Run it again to upgrade.</p>
+    <div class="install">
+      <code><span class="prompt">$ </span><span id="cmd2">curl -fsSL https://raw.githubusercontent.com/buitrongtrinh/X-Code/main/install.sh | sh</span></code>
+      <button class="copy" type="button" data-copy="cmd2">Copy</button>
+    </div>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/buitrongtrinh/X-Code">View on GitHub</a>
+      <a class="btn" href="https://github.com/buitrongtrinh/X-Code/issues">Report an issue</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>X-Code · Apache-2.0</span>
+    <span>
+      <a href="https://github.com/buitrongtrinh/X-Code">GitHub</a> ·
+      <a href="https://github.com/buitrongtrinh/X-Code/releases">Releases</a> ·
+      <a href="https://github.com/buitrongtrinh/X-Code/tree/main/docs">Docs</a>
+    </span>
+  </div>
+</footer>
+
+<script>
+  document.querySelectorAll("button.copy").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var text = document.getElementById(btn.dataset.copy).textContent;
+      navigator.clipboard.writeText(text).then(function () {
+        btn.textContent = "Copied";
+        setTimeout(function () { btn.textContent = "Copy"; }, 1500);
+      });
+    });
+  });
+</script>
+</body>
+</html>
