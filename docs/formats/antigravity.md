@@ -12,6 +12,7 @@
   - **Index tổng hợp**: `<root>/conversation_summaries.db` (SQLite) — dùng để quét danh sách session nhanh.
   - **State native dạng protobuf**: `<root>/conversations/<cascade-id>.db` — lưu trạng thái step native.
   - **Transcript JSONL**: `<root>/brain/<cascade-id>/.system_generated/logs/transcript.jsonl` — lưu lịch sử step dạng JSONL.
+  - **Ảnh đính kèm của user**: `<root>/brain/<cascade-id>/.user_uploaded/uploaded_media_<ts>_<seq>.<ext>` — lưu file ảnh gốc, được tham chiếu qua `media[].uri` trong JSONL và nhúng byte trong protobuf `f9` của `conversations/<cascade-id>.db`.
 - **Lệnh resume gốc**: `agy --resume <id>`
 
 ---
@@ -33,6 +34,7 @@ Mỗi dòng trong `transcript.jsonl` là một JSON object (`AntigravityStep`). 
 | `content` | Nội dung văn bản hoặc kết quả tool |
 | `thinking` | Nội dung suy nghĩ/reasoning nội bộ (trên `PLANNER_RESPONSE`) |
 | `tool_calls` | Mảng các lời gọi tool `[{ "name": "...", "args": { ... } }]` |
+| `media` | Mảng ảnh đính kèm `[{ "mime_type": "image/png", "uri": "/.../uploaded_media_....png" }]` (trên `USER_INPUT`) |
 | `cwd`, `session_id`, `title` | Metadata session (thường gắn ở step đầu tiên khi export) |
 
 ### 2.2. 3 loại Step chính
@@ -75,10 +77,10 @@ Mỗi dòng trong `transcript.jsonl` là một JSON object (`AntigravityStep`). 
 ## 4. Quy tắc chuyển đổi (`ToCommon` & `FromCommon`)
 
 - **`ToCommon`**:
-  - `USER_INPUT`: Trích xuất phần text nằm giữa `<USER_REQUEST>` và `</USER_REQUEST>` (nếu không có cặp thẻ thì lấy nguyên nội dung đã trim).
+  - `USER_INPUT`: Trích xuất phần text nằm giữa `<USER_REQUEST>` và `</USER_REQUEST>` (nếu không có cặp thẻ thì lấy nguyên nội dung đã trim). Nếu có `media`, đọc file ảnh từ `uri` (hoặc dùng `data` inline nếu có) và mã hóa base64 thành `Block::Image`.
   - `PLANNER_RESPONSE`: Chuyển `thinking` → `Block::Thinking`, `content` → `Block::Text`, mỗi phần tử trong `tool_calls` → `Block::ToolUse` với `id` sinh dạng `agy-call-<step_index>-<call_idx>` và đẩy vào hàng đợi `pending_calls`. `stop_reason` là `ToolUse` nếu có `tool_calls`, ngược lại là `EndTurn`.
   - `GENERIC`: Lấy `tool_use_id` từ đầu hàng đợi `pending_calls` (FIFO); nếu hàng đợi rỗng thì sinh fallback `agy-orphan-<seq>`. Tự nhận diện `is_error` qua `detect_generic_error()` (chuỗi bắt đầu bằng `"Error"` hoặc chứa `"Command exited with code N"` với `N != 0`).
 - **`FromCommon`**:
-  - Turn `Role::User`: mỗi `Block::ToolResult` tạo 1 step `MODEL` / `GENERIC`; các `Block::Text` (không rỗng) được gộp lại thành 1 step `USER_EXPLICIT` / `USER_INPUT` bọc trong `<USER_REQUEST>...\n</USER_REQUEST>`.
-  - Turn `Role::Assistant`: gom `Block::Thinking`, `Block::Text`, `Block::ToolUse` thành 1 step `MODEL` / `PLANNER_RESPONSE` (lưu ý `Block::Image` hiện chưa hỗ trợ trong JSONL transcript nên được bỏ qua).
+  - Turn `Role::User`: mỗi `Block::ToolResult` tạo 1 step `MODEL` / `GENERIC`; các `Block::Text` (không rỗng) và `Block::Image` được gộp thành step `USER_EXPLICIT` / `USER_INPUT` (text bọc trong `<USER_REQUEST>...\n</USER_REQUEST>`, ảnh lưu xuống `.user_uploaded/` và ghi đồng thời vào `media` trong `transcript.jsonl` + field `f9` trong protobuf `conversations/<cascade-id>.db`).
+  - Turn `Role::Assistant`: gom `Block::Thinking`, `Block::Text`, `Block::ToolUse` thành 1 step `MODEL` / `PLANNER_RESPONSE`.
   - Gắn `session_id`, `cwd`, và `title` vào step đầu tiên trong `steps`.

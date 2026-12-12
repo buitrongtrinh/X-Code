@@ -164,7 +164,7 @@ Serialize với tag `"kind"` (`snake_case`):
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `Block::Text` | `text` | `input_text` / `output_text` | `text` | `part.type = "text"` | `USER_INPUT` (`<USER_REQUEST>`) / `PLANNER_RESPONSE.content` |
 | `Block::Thinking` | `thinking` | `response_item` (`reasoning`) | `thinking` | `part.type = "reasoning"` | `PLANNER_RESPONSE.thinking` |
-| `Block::Image` | `image` (`base64`) | `input_image` (`data:` URL) | `image` (`base64`) | `part.type = "file"` (`image/*`) | *(chưa hỗ trợ trong JSONL transcript; bỏ qua khi ghi)* |
+| `Block::Image` | `image` (`base64`) | `input_image` (`data:` URL) | `image` (`base64`) | `part.type = "file"` (`image/*`) | `media` (`mime_type`, `uri`) + protobuf `f9` |
 | `Tool::Write` | `Write` (`file_path`, `content`) | `apply_patch` (Add File) | `Write` (`file_path`, `content`) | `write` (`filePath`, `content`) | `write_file` (`Path`, `Content`) |
 | `Tool::Edit` | `Edit` (`file_path`, `old_string`, `new_string`) | `apply_patch` (Update File) | `Edit` (`file_path`, `old_string`, `new_string`) | `edit` (`filePath`, `oldString`, `newString`) | `edit_file` (`Path`, `Target`, `Replacement`) |
 | `Tool::MultiEdit` | `MultiEdit` (`file_path`, `edits`) | `apply_patch` (Update File) | `MultiEdit` (`file_path`, `edits`) | `multiedit` (`filePath`, `edits`) | `edit_file` (`Path`, `Edits`) |
