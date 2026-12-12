@@ -27,17 +27,29 @@ Launch, manage, inspect, and seamlessly resume across your local coding agents (
 
 | Agent | CLI Alias | Min / Verified | Local Storage | Native Resume Command |
 | :--- | :--- | :--- | :--- | :--- |
-| **Claude Code** | `claude` | `>=2.1.0` (`2.1.335`) | `~/.claude/projects/<slug>/<uuid>.jsonl` | `claude --resume <id>` |
-| **Codex CLI** | `codex` | `>=0.149.0` (`0.173.0`) | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl(.zst)` | `codex resume <id>` |
-| **OpenCode** | `opencode` | `>=2.0.0` (`2.4.4`) | `~/.local/share/opencode/opencode.db` | `opencode -s <id>` |
-| **Command Code** | `cmd` | `>=1.93.5` (`1.94.0`) | `~/.commandcode/projects/<slug>/<id>.jsonl` (+ `.meta.json`) | `cmd --session <path>` |
-| **Antigravity** | `agy` | `>=1.5.0` (`1.5.27`) | `~/.gemini/antigravity-cli/` | `agy --resume <id>` |
+| **Claude Code** | `claude` | `>=2.1.0` (`2.1.346`) | `~/.claude/projects/<slug>/<uuid>.jsonl` | `claude --resume <id>` |
+| **Codex CLI** | `codex` | `>=0.149.0` (`0.177.3`) | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl(.zst)` | `codex resume <id>` |
+| **OpenCode** | `opencode` | `>=2.0.0` (`2.5.1`) | `~/.local/share/opencode/opencode.db` | `opencode -s <id>` |
+| **Antigravity** | `agy` | `>=1.5.0` (`1.5.30`) | `~/.gemini/antigravity-cli/` | `agy --resume <id>` |
+| **Command Code** *(coming soon)* | `cmd` | `>=1.93.5` (`1.96.1`) | `~/.commandcode/projects/<slug>/<id>.jsonl` (+ `.meta.json`) | `cmd --session <path>` |
 
 All cross-agent conversions are **non-destructive**: X-Code (`x-code` / `xc`) always mints a brand-new native session in the target store and never modifies the source session.
 
 ---
 
-## Build & Install
+## Install
+
+Prebuilt binaries for Linux and macOS (x86_64 / arm64):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/buitrongtrinh/X-Code/main/install.sh | sh
+```
+
+This installs `x-code` and `xc` into `~/.local/bin` after verifying the SHA-256 checksum.
+Options (environment variables): `XC_VERSION=v0.1.0` pins a release, `XC_INSTALL_DIR=/usr/local/bin` changes the target directory.
+Run the same command again to upgrade. Archives are also available on the [Releases](https://github.com/buitrongtrinh/X-Code/releases) page.
+
+### Build from source
 
 Requires Rust stable (`rustc` 1.85+ / Edition 2024):
 
@@ -60,12 +72,12 @@ x-code --all            # Include sessions across all directories
 ```
 
 Inside the Dashboard:
-- **Agent Launcher (`x-code` / `xc`)**: vertical 5-agent list (`Claude Code`, `Codex CLI`, `OpenCode`, `Command Code`, `Antigravity`) showing live status, version, binary path, and session counts (`here · all`). Press `↑`/`↓` + `Enter` or `1`–`5` to open the Sessions Hub for the selected agent.
+- **Agent Launcher (`x-code` / `xc`)**: a table of the 5 agents (`Claude Code`, `Codex CLI`, `OpenCode`, `Command Code`, `Antigravity`) with version, compat status (`✓ verified`, `↑ untested` when newer than the verified version, `⚠ outdated` when below the minimum, `✗ not installed`, `coming soon` for agents not yet selectable) and session counts (`here / all`). Press `↑`/`↓` + `Enter` or `1`–`5` to open the Sessions Hub for the selected agent. Set `NO_COLOR=1` for a monochrome UI.
 - **Cross-Agent Sessions Hub (opened from the Launcher or via `/x-resume` inside any wrapped agent)**: lists sessions across all coding agents in the current directory (`Tab` toggles **All Directories**), pre-selecting the active session:
-  - `1`–`5` switches the target agent (`Claude Code`, `Codex CLI`, `OpenCode`, `Command Code`, `Antigravity`)
+  - `1`–`5` switches the target agent (`Claude Code`, `Codex CLI`, `OpenCode`, `Antigravity`; `Command Code` is coming soon)
   - `/` focuses fuzzy search (`nucleo-matcher`)
   - `Tab` toggles **Current Dir** vs **All Directories**
-  - `Alt+d` (twice) deletes the selected session (with confirmation)
+  - `d` then `y` deletes the selected session (any other key cancels)
   - `r` refreshes installed agents and local sessions
   - `Enter` opens/converts the selected session in the target agent (`native` vs `convert`) or launches a fresh session
   - `Esc`/`q` returns to the active agent or Launcher (`Ctrl+Q` terminates the supervisor)
