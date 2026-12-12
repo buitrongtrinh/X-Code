@@ -267,7 +267,8 @@ fn push_user_steps(msg: &Message, steps: &mut Vec<AntigravityStep>, step_index: 
     }
     if !text_parts.is_empty() || !media.is_empty() {
         let joined = text_parts.join("\n\n");
-        let content = (!joined.is_empty()).then(|| format!("<USER_REQUEST>\n{joined}\n</USER_REQUEST>"));
+        let content =
+            (!joined.is_empty()).then(|| format!("<USER_REQUEST>\n{joined}\n</USER_REQUEST>"));
         steps.push(AntigravityStep {
             step_index: *step_index,
             source: "USER_EXPLICIT".to_string(),
@@ -1377,10 +1378,7 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
             _ => None,
         }
     }
-    let clean: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if clean.is_empty() || !clean.len().is_multiple_of(4) {
         return None;
     }
@@ -1455,7 +1453,11 @@ fn push_user_db_step(
     Ok(())
 }
 
-fn build_db_steps(common: &Transcript<Common>, cwd: &str, upload_dir: &Path) -> Result<Vec<DbStep>> {
+fn build_db_steps(
+    common: &Transcript<Common>,
+    cwd: &str,
+    upload_dir: &Path,
+) -> Result<Vec<DbStep>> {
     let mut tool_results: HashMap<String, (String, bool)> = HashMap::new();
     for msg in &common.body {
         for block in &msg.content {
@@ -2534,7 +2536,9 @@ mod tests {
         let saved = store.save_common(&common)?;
         let conn = Connection::open(&saved.reference)?;
         let payload: Vec<u8> =
-            conn.query_row("SELECT step_payload FROM steps WHERE idx = 0", [], |r| r.get(0))?;
+            conn.query_row("SELECT step_payload FROM steps WHERE idx = 0", [], |r| {
+                r.get(0)
+            })?;
         assert!(contains_bytes(&payload, b"image/png"));
         assert!(contains_bytes(&payload, b"clipboard"));
         assert!(contains_bytes(&payload, png_bytes));

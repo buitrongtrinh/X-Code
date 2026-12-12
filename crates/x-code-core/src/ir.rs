@@ -236,7 +236,10 @@ impl Tool {
         self.is_core_edit_or_exec()
             || matches!(
                 self,
-                Self::Read { .. } | Self::WebSearch { .. } | Self::WebFetch { .. } | Self::Todo { .. }
+                Self::Read { .. }
+                    | Self::WebSearch { .. }
+                    | Self::WebFetch { .. }
+                    | Self::Todo { .. }
             )
     }
 
@@ -345,7 +348,9 @@ impl Tool {
 
 fn normalize_web_or_todo(lower: &str, input: &Value) -> Option<Tool> {
     match lower {
-        "websearch" | "web_search" | "search_web" => str_field(input, &["query", "q"]).map(|query| Tool::WebSearch { query }),
+        "websearch" | "web_search" | "search_web" => {
+            str_field(input, &["query", "q"]).map(|query| Tool::WebSearch { query })
+        }
         "webfetch" | "web_fetch" | "read_url_content" | "fetch_url" => {
             str_field(input, &["url", "uri", "Url"]).map(|url| Tool::WebFetch {
                 url,
