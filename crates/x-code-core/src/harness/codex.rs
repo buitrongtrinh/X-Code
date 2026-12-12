@@ -643,7 +643,11 @@ fn emit_codex_tool_use(
         Tool::Patch { patch, .. } => {
             push_patch_call(lines, timestamp, call_id, patch);
         }
-        Tool::Read { .. } | Tool::Other { .. } => {
+        Tool::Read { .. }
+        | Tool::WebSearch { .. }
+        | Tool::WebFetch { .. }
+        | Tool::Todo { .. }
+        | Tool::Other { .. } => {
             let (name, input) = tool.to_claude_shape();
             lines.push(RolloutLine {
                 timestamp,

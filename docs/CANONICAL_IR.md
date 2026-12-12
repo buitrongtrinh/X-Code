@@ -64,7 +64,7 @@ Serialize với tag `"type"` (`snake_case`):
 4. **`ToolResult`**: `{ "type": "tool_result", "tool_use_id": "...", "content": <ToolOutput>, "is_error": bool }` — Kết quả tool trên turn `Role::User`. `ToolOutput` là `Text(String)` hoặc `Json(Value)` (`#[serde(untagged)]`).
 5. **`Image`**: `{ "type": "image", "media_type": "image/png", "data": "<base64>" }` — Ảnh inline dạng base64.
 
-### 2.4. `Tool` — 7 variant chuẩn hóa
+### 2.4. `Tool` — 10 variant chuẩn hóa
 
 Serialize với tag `"kind"` (`snake_case`):
 
@@ -76,6 +76,9 @@ Serialize với tag `"kind"` (`snake_case`):
 | `Patch` | `patch: String`, `files: Vec<String>` | Core edit/exec |
 | `Bash` | `command: String`, `workdir: Option<String>` | Core edit/exec |
 | `Read` | `file_path: String`, `offset: Option<u64>`, `limit: Option<u64>` | Core read |
+| `WebSearch` | `query: String` | Core web |
+| `WebFetch` | `url: String`, `prompt: Option<String>` | Core web |
+| `Todo` | `items: Vec<TodoItem>` (`TodoItem { content, status }`) | Core plan/todo |
 | `Other` | `name: String`, `input: Value` | Non-core (MCP/custom/subagent) |
 
 - **`normalize_tool(name, input)`**: Chuẩn hóa tên tool và key input bất kể `snake_case` hay `camelCase` (`file_path`/`filePath`/`path`, `old_string`/`oldString`/`old_text`, `cmd`/`command`, mảng shell `["bash", "-lc", "..."]`, ...).
@@ -145,6 +148,8 @@ Serialize với tag `"kind"` (`snake_case`):
 | `keep_thinking` | `false` | Giữ hay bỏ `Block::Thinking` (`--keep-thinking`) |
 | `keep_non_core_tools` | `false` | Giữ hay bỏ `Tool::Other` (`--keep-non-core-tools`) |
 | `keep_read_tools` | `true` | Giữ hay bỏ `Tool::Read` (tắt bằng `--edits-only`) |
+| `keep_web_tools` | `true` | Giữ hay bỏ `Tool::WebSearch` và `Tool::WebFetch` (tắt bằng `--no-web-tools`) |
+| `keep_todo_tools` | `true` | Giữ hay bỏ `Tool::Todo` (tắt bằng `--no-todo-tools`) |
 | `repair_orphan_tool_uses` | `true` | Chèn `ToolResult { is_error: true, content: "[interrupted]" }` nếu `ToolUse` bị ngắt giữa chừng |
 | `merge_adjacent_roles` | `true` | Gộp các `Message` liền kề có cùng `Role` sau khi lọc |
 
@@ -171,4 +176,7 @@ Serialize với tag `"kind"` (`snake_case`):
 | `Tool::Patch` | `ApplyPatch` (`patch`, `files`) | `apply_patch` | `ApplyPatch` (`patch`, `files`) | `patch` (`patch`, `files`) | `apply_patch` (`patch`, `files`) |
 | `Tool::Bash` | `Bash` (`command`, `workdir`) | `exec_command` (`cmd`, `workdir`) | `Bash` (`command`, `workdir`) | `bash` (`command`, `workdir`) | `run_command` (`CommandLine`) |
 | `Tool::Read` | `Read` (`file_path`, `offset`, `limit`) | `function_call` (`Read`) | `Read` (`file_path`, `offset`, `limit`) | `read` (`filePath`, `offset`, `limit`) | `read_file` (`Path`) |
+| `Tool::WebSearch` | `WebSearch` (`query`) | `web_search` / `function_call` | `WebSearch` (`query`) | `websearch` (`query`) | `search_web` (`query`) |
+| `Tool::WebFetch` | `WebFetch` (`url`, `prompt`) | `function_call` (`WebFetch`) | `WebFetch` (`url`, `prompt`) | `webfetch` (`url`, `prompt`) | `read_url_content` (`Url`) |
+| `Tool::Todo` | `TodoWrite` (`todos`) | `update_plan` / `function_call` | `TodoWrite` (`todos`) | `todowrite` (`todos`) | `update_steps` (`steps`) |
 | `Block::ToolResult` | `tool_result` (`content` string) | `function_call_output` / `custom_tool_call_output` / `exec_command_end` | `tool_result` (`content`: `[{"type":"text","text":...}]`) | Gộp trong `part.state` (`output`/`error`) | `GENERIC` (`source: "MODEL"`, ghép FIFO theo `tool_calls`) |

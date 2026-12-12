@@ -1850,6 +1850,9 @@ fn format_tool_summary(tool: &Tool) -> String {
         Tool::Patch { files, .. } => format!("⚙ Patch {}", files.join(", ")),
         Tool::Bash { command, .. } => format!("⚙ Bash `{command}`"),
         Tool::Read { file_path, .. } => format!("⚙ Read {file_path}"),
+        Tool::WebSearch { query } => format!("⚙ WebSearch `{query}`"),
+        Tool::WebFetch { url, .. } => format!("⚙ WebFetch {url}"),
+        Tool::Todo { items } => format!("⚙ Todo ({} items)", items.len()),
         Tool::Other { name, .. } => format!("⚙ {name}"),
     }
 }

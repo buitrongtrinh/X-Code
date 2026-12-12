@@ -153,6 +153,14 @@ pub struct EditOp {
     pub replace_all: bool,
 }
 
+/// Single checklist/plan item inside [`Tool::Todo`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodoItem {
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
 /// Normalized tool invocation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -190,6 +198,17 @@ pub enum Tool {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u64>,
     },
+    WebSearch {
+        query: String,
+    },
+    WebFetch {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+    },
+    Todo {
+        items: Vec<TodoItem>,
+    },
     /// Agent-specific, MCP, subagent, or custom tool.
     Other {
         name: String,
@@ -211,10 +230,14 @@ impl Tool {
         )
     }
 
-    /// Returns `true` for all core coding tools (including `Read`).
+    /// Returns `true` for all core coding tools (including `Read`, `WebSearch`, `WebFetch`, and `Todo`).
     #[must_use]
     pub const fn is_core(&self) -> bool {
-        self.is_core_edit_or_exec() || matches!(self, Self::Read { .. })
+        self.is_core_edit_or_exec()
+            || matches!(
+                self,
+                Self::Read { .. } | Self::WebSearch { .. } | Self::WebFetch { .. } | Self::Todo { .. }
+            )
     }
 
     /// Canonical display name of the tool.
@@ -227,6 +250,9 @@ impl Tool {
             Self::Patch { .. } => "Patch",
             Self::Bash { .. } => "Bash",
             Self::Read { .. } => "Read",
+            Self::WebSearch { .. } => "WebSearch",
+            Self::WebFetch { .. } => "WebFetch",
+            Self::Todo { .. } => "Todo",
             Self::Other { name, .. } => name.as_str(),
         }
     }
@@ -295,6 +321,16 @@ impl Tool {
                 }
                 ("Read".into(), Value::Object(obj))
             }
+            Self::WebSearch { query } => ("WebSearch".into(), json!({ "query": query })),
+            Self::WebFetch { url, prompt } => {
+                let mut obj = serde_json::Map::new();
+                obj.insert("url".into(), Value::String(url.clone()));
+                if let Some(p) = prompt {
+                    obj.insert("prompt".into(), Value::String(p.clone()));
+                }
+                ("WebFetch".into(), Value::Object(obj))
+            }
+            Self::Todo { items } => ("TodoWrite".into(), json!({ "todos": items })),
             Self::Other { name, input } => {
                 let obj_input = if input.is_object() {
                     input.clone()
@@ -307,11 +343,30 @@ impl Tool {
     }
 }
 
+fn normalize_web_or_todo(lower: &str, input: &Value) -> Option<Tool> {
+    match lower {
+        "websearch" | "web_search" | "search_web" => str_field(input, &["query", "q"]).map(|query| Tool::WebSearch { query }),
+        "webfetch" | "web_fetch" | "read_url_content" | "fetch_url" => {
+            str_field(input, &["url", "uri", "Url"]).map(|url| Tool::WebFetch {
+                url,
+                prompt: str_field(input, &["prompt"]),
+            })
+        }
+        "todowrite" | "todo_write" | "update_steps" | "update_plan" => {
+            extract_todo_items(input).map(|items| Tool::Todo { items })
+        }
+        _ => None,
+    }
+}
+
 /// Normalize a tool name and JSON input (supporting `snake_case` and `camelCase`
 /// key variants across Claude Code, `OpenCode`, and Command Code) into [`Tool`].
 #[must_use]
 pub fn normalize_tool(name: &str, input: Value) -> Tool {
     let lower = name.trim().to_ascii_lowercase();
+    if let Some(tool) = normalize_web_or_todo(&lower, &input) {
+        return tool;
+    }
     match lower.as_str() {
         "write" | "write_file" | "writefile" | "create_file" => {
             if let (Some(file_path), Some(content)) = (
@@ -409,6 +464,20 @@ pub fn normalize_tool(name: &str, input: Value) -> Tool {
     }
 }
 
+fn extract_todo_items(input: &Value) -> Option<Vec<TodoItem>> {
+    let arr = ["todos", "steps", "plan"]
+        .iter()
+        .find_map(|k| input.get(*k).and_then(Value::as_array))?;
+    let mut items = Vec::with_capacity(arr.len());
+    for elem in arr {
+        if let Some(content) = str_field(elem, &["content", "title", "step", "text"]) {
+            let status = str_field(elem, &["status"]);
+            items.push(TodoItem { content, status });
+        }
+    }
+    (!items.is_empty()).then_some(items)
+}
+
 fn str_field(obj: &Value, keys: &[&str]) -> Option<String> {
     keys.iter()
         .find_map(|k| obj.get(*k).and_then(Value::as_str))
@@ -488,5 +557,49 @@ mod tests {
         let mcp = normalize_tool("mcp__linear__get_issue", json!({"id": "ENG-42"}));
         assert!(!mcp.is_core());
         assert!(matches!(mcp, Tool::Other { .. }));
+    }
+
+    #[test]
+    fn normalizes_web_and_todo_tools_across_agents() {
+        assert_eq!(
+            normalize_tool("search_web", json!({"query": "rust trait"})),
+            Tool::WebSearch {
+                query: "rust trait".into()
+            }
+        );
+        assert_eq!(
+            normalize_tool(
+                "read_url_content",
+                json!({"Url": "https://example.com", "prompt": "summarize"})
+            ),
+            Tool::WebFetch {
+                url: "https://example.com".into(),
+                prompt: Some("summarize".into()),
+            }
+        );
+        assert_eq!(
+            normalize_tool(
+                "update_steps",
+                json!({"steps": [{"title": "Step 1", "status": "in_progress"}]})
+            ),
+            Tool::Todo {
+                items: vec![TodoItem {
+                    content: "Step 1".into(),
+                    status: Some("in_progress".into()),
+                }],
+            }
+        );
+        assert_eq!(
+            normalize_tool(
+                "update_plan",
+                json!({"plan": [{"step": "Run tests", "status": "completed"}]})
+            ),
+            Tool::Todo {
+                items: vec![TodoItem {
+                    content: "Run tests".into(),
+                    status: Some("completed".into()),
+                }],
+            }
+        );
     }
 }

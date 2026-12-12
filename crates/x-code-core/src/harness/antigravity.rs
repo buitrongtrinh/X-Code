@@ -438,6 +438,35 @@ fn decode_agy_edits(val: &Value) -> Option<Vec<EditOp>> {
     (!ops.is_empty()).then_some(ops)
 }
 
+fn decode_agy_todo_items(args: &Map<String, Value>) -> Vec<crate::ir::TodoItem> {
+    args.get("steps")
+        .or_else(|| args.get("todos"))
+        .and_then(|v| match v {
+            Value::Array(arr) => Some(arr.clone()),
+            Value::String(s) => {
+                let text = serde_json::from_str::<String>(s).unwrap_or_else(|_| s.clone());
+                serde_json::from_str::<Vec<Value>>(&text).ok()
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| {
+            let content = item
+                .get("title")
+                .or_else(|| item.get("content"))
+                .or_else(|| item.get("step"))
+                .and_then(Value::as_str)?
+                .to_string();
+            let status = item
+                .get("status")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            Some(crate::ir::TodoItem { content, status })
+        })
+        .collect()
+}
+
 fn map_agy_tool(name: &str, args: &Map<String, Value>) -> Tool {
     match name {
         "run_command" => Tool::Bash {
@@ -495,6 +524,24 @@ fn map_agy_tool(name: &str, args: &Map<String, Value>) -> Tool {
                 replace_all: false,
             }
         }
+        "search_web" | "web_search" => Tool::WebSearch {
+            query: args
+                .get("query")
+                .or_else(|| args.get("q"))
+                .and_then(decode_agy_arg_str)
+                .unwrap_or_default(),
+        },
+        "read_url_content" | "web_fetch" => Tool::WebFetch {
+            url: args
+                .get("Url")
+                .or_else(|| args.get("url"))
+                .and_then(decode_agy_arg_str)
+                .unwrap_or_default(),
+            prompt: args.get("prompt").and_then(decode_agy_arg_str),
+        },
+        "update_steps" | "update_plan" => Tool::Todo {
+            items: decode_agy_todo_items(args),
+        },
         _ => Tool::Other {
             name: name.to_string(),
             input: Value::Object(args.clone()),
@@ -504,6 +551,21 @@ fn map_agy_tool(name: &str, args: &Map<String, Value>) -> Tool {
 
 fn encode_agy_str(s: &str) -> Value {
     Value::String(serde_json::to_string(s).unwrap_or_else(|_| s.to_string()))
+}
+
+fn encode_agy_todo_steps(items: &[crate::ir::TodoItem]) -> Value {
+    let steps: Vec<Value> = items
+        .iter()
+        .map(|item| {
+            let mut obj = Map::new();
+            obj.insert("title".into(), Value::String(item.content.clone()));
+            if let Some(st) = &item.status {
+                obj.insert("status".into(), Value::String(st.clone()));
+            }
+            Value::Object(obj)
+        })
+        .collect();
+    Value::Array(steps)
 }
 
 fn encode_agy_tool(tool: &Tool) -> AntigravityToolCall {
@@ -568,6 +630,30 @@ fn encode_agy_tool(tool: &Tool) -> AntigravityToolCall {
             args.insert("files".into(), json!(files));
             AntigravityToolCall {
                 name: "apply_patch".to_string(),
+                args,
+            }
+        }
+        Tool::WebSearch { query } => {
+            args.insert("query".into(), encode_agy_str(query));
+            AntigravityToolCall {
+                name: "search_web".to_string(),
+                args,
+            }
+        }
+        Tool::WebFetch { url, prompt } => {
+            args.insert("Url".into(), encode_agy_str(url));
+            if let Some(p) = prompt {
+                args.insert("prompt".into(), encode_agy_str(p));
+            }
+            AntigravityToolCall {
+                name: "read_url_content".to_string(),
+                args,
+            }
+        }
+        Tool::Todo { items } => {
+            args.insert("steps".into(), encode_agy_todo_steps(items));
+            AntigravityToolCall {
+                name: "update_steps".to_string(),
                 args,
             }
         }
@@ -1240,6 +1326,10 @@ fn build_db_tool_call(id: &str, tool: &Tool, cwd: &str) -> DbToolCall {
             ];
             ("run_command".to_string(), args_json, arg_pairs)
         }
+        Tool::WebSearch { .. } | Tool::WebFetch { .. } | Tool::Todo { .. } => {
+            let (name, input) = tool.to_claude_shape();
+            build_other_tool_parts(&name, &input)
+        }
         Tool::Other { name, input } => build_other_tool_parts(name, input),
     };
 
@@ -1867,6 +1957,19 @@ fn encode_tool_display_and_any(
         Tool::Patch { patch, files } => encode_patch_display_and_any(patch, files, cwd),
         Tool::Bash { command, workdir } => {
             encode_bash_display_and_any(command, workdir.as_deref(), output, is_error, cwd)
+        }
+        Tool::WebSearch { .. } | Tool::WebFetch { .. } | Tool::Todo { .. } => {
+            let (name, _) = tool.to_claude_shape();
+            let mut f9 = PbWriter::new();
+            f9.write_str(1, &name);
+
+            let mut f3 = PbWriter::new();
+            f3.write_str(5, "Ran");
+            f3.write_str(6, "build");
+            f3.write_str(7, "tools");
+            f3.write_bytes(9, &f9.into_bytes());
+
+            (f3.into_bytes(), None)
         }
         Tool::Other { name, .. } => {
             let mut f9 = PbWriter::new();
