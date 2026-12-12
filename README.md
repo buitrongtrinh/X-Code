@@ -12,6 +12,8 @@
 
 Launch, manage, inspect, and seamlessly resume across your local coding agents (**Claude Code**, **Codex CLI**, **OpenCode**, **Command Code**, and **Antigravity**) through a single unified CLI/TUI, complete with a **PTY `/x-resume` hot-switch supervisor** (`SUPERCODE_SOCK` + runtime hooks) and **Clean Handoff** cross-agent conversion.
 
+**No LLM calls, no tokens:** reading, converting and resuming sessions is plain local file parsing. X-Code itself makes no network requests, ships as a single ~6 MB static binary, lists 100+ sessions in under 0.1 s and idles at ~6 MB RAM. See [Performance](#performance).
+
 ---
 
 ## Key Capabilities
@@ -119,6 +121,29 @@ x-code export <id> --format json
 x-code completion zsh > _x-code
 x-code completion bash > x-code.bash
 x-code completion fish > x-code.fish
+```
+
+---
+
+## Performance
+
+X-Code never calls an LLM, so it costs no tokens and needs no API key. Everything below is local file parsing.
+Measured on Linux x86_64 with 103 real local sessions (largest: an 80 MB Claude Code transcript):
+
+| What | Result |
+| :--- | :--- |
+| Binary | single static executable, ~6 MB, no Node.js / Python runtime |
+| `x-code list --all` (103 sessions) | 0.09 s, ~6 MB RAM |
+| Dashboard idle | ~6 MB RAM, 0% CPU |
+| Dashboard after browsing 40 previews | 32 MB peak RAM |
+| Preview of the 80 MB session | 70 ms, +19 MB (a full parse takes 279 ms, +323 MB) |
+
+Previews only read the end of a session: for Claude Code the file is streamed once to index record headers, and only the last turns of the active branch are parsed in full.
+Converting or resuming still loads the whole session. To reproduce on your own sessions:
+
+```bash
+cargo run -q --release -p x-code-core --example preview_bench -- check
+cargo run -q --release -p x-code-core --example preview_bench -- measure tail <session-id-prefix>
 ```
 
 ---

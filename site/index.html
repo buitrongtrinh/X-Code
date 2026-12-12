@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>X-Code: resume any session in any coding agent</title>
-<meta name="description" content="X-Code is an open-source Rust CLI/TUI that lets you browse, convert and resume sessions across Claude Code, Codex CLI, OpenCode and Antigravity.">
+<meta name="description" content="X-Code is an open-source Rust CLI/TUI that lets you browse, convert and resume sessions across Claude Code, Codex CLI, OpenCode and Antigravity. No LLM calls, no tokens, a single ~6 MB binary.">
 <meta property="og:title" content="X-Code: resume any session in any coding agent">
 <meta property="og:description" content="Browse, convert and resume coding-agent sessions across Claude Code, Codex CLI, OpenCode and Antigravity. Open source, written in Rust.">
 <meta property="og:type" content="website">
@@ -146,6 +146,14 @@
   .table-wrap { overflow-x: auto; background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; }
   .table-wrap tr:last-child td { border-bottom: 0; }
 
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  @media (max-width: 900px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 22px; }
+  .stat .num { font: 700 30px/1.1 var(--mono); color: var(--accent); letter-spacing: -0.02em; }
+  .stat .label { margin-top: 8px; font-weight: 600; font-size: 15px; }
+  .stat p { margin: 6px 0 0; color: var(--sub); font-size: 14px; }
+  .footnote { color: var(--muted); font-size: 13px; margin: 18px 0 0; }
+
   footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--muted); font-size: 14px; }
   footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
   footer a { color: var(--sub); text-decoration: none; }
@@ -165,6 +173,7 @@
     <a class="brand" href="#"><img src="favicon.svg" alt="">X-Code</a>
     <div class="nav-links">
       <a href="#features">Features</a>
+      <a href="#lightweight">Lightweight</a>
       <a href="#how">How it works</a>
       <a href="#agents">Agents</a>
       <a class="gh" href="https://github.com/buitrongtrinh/X-Code">GitHub ↗</a>
@@ -189,7 +198,7 @@
       <a class="btn primary" href="https://github.com/buitrongtrinh/X-Code">Star on GitHub</a>
       <a class="btn" href="https://github.com/buitrongtrinh/X-Code/releases/latest">Download a release</a>
     </div>
-    <p class="meta">Linux &amp; macOS · x86_64 &amp; arm64 · Apache-2.0 · written in Rust</p>
+    <p class="meta">No LLM calls · ~6 MB binary · Linux &amp; macOS · Apache-2.0 · written in Rust</p>
 
     <div class="term" role="img" aria-label="X-Code sessions screen in a terminal">
       <div class="term-bar"><i></i><i></i><i></i></div>
@@ -246,6 +255,36 @@
         <p>A daily job watches upstream releases and schema changes, so the launcher can tell you whether your agent version is verified, untested or outdated.</p>
       </div>
     </div>
+  </div>
+</section>
+
+<section id="lightweight">
+  <div class="wrap">
+    <h2>Lightweight by design</h2>
+    <p class="section-lead">X-Code never calls an LLM. Reading, converting and resuming sessions is plain file parsing on your machine, so it costs no tokens and needs no API key.</p>
+    <div class="stats">
+      <div class="stat">
+        <div class="num">0</div>
+        <div class="label">LLM calls &amp; tokens</div>
+        <p>No API keys or telemetry. X-Code itself makes no network requests and works offline.</p>
+      </div>
+      <div class="stat">
+        <div class="num">~6&nbsp;MB</div>
+        <div class="label">Single static binary</div>
+        <p>One Rust executable. No Node.js, Python or other runtime to install.</p>
+      </div>
+      <div class="stat">
+        <div class="num">&lt;0.1&nbsp;s</div>
+        <div class="label">To list 100+ sessions</div>
+        <p>Scans every agent's local store across all projects almost instantly.</p>
+      </div>
+      <div class="stat">
+        <div class="num">~6&nbsp;MB</div>
+        <div class="label">RAM while idle</div>
+        <p>The dashboard sits at 0% CPU while waiting for input.</p>
+      </div>
+    </div>
+    <p class="footnote">Measured on Linux x86_64 with 103 local sessions. Previews read only the end of a session: an 80&nbsp;MB transcript opens in ~70&nbsp;ms and browsing stays under ~40&nbsp;MB of RAM.</p>
   </div>
 </section>
 
