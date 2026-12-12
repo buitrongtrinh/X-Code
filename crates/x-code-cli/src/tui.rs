@@ -26,7 +26,7 @@ use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph, Wrap};
-use x_code_core::{Block, HandoffPolicy, HarnessId, LocalSession, Role, Tool};
+use x_code_core::{Block, HandoffPolicy, HarnessId, LocalSession, Preview, Role, Tool};
 
 use crate::agents::{AgentInfo, Compat, refresh_agent_counts};
 
@@ -80,6 +80,8 @@ struct PreviewEntry {
 struct PreviewSnapshot {
     model: Option<String>,
     turn_count: usize,
+    /// `turn_count` is extrapolated (only the end of a long session was read).
+    turns_estimated: bool,
     cwd: Option<String>,
     entries: Vec<PreviewEntry>,
     error: Option<String>,
@@ -320,13 +322,7 @@ impl AppState {
             return cached.clone();
         }
 
-        let snapshot = match session.load_for_handoff(&self.policy) {
-            Ok(transcript) => render_preview_snapshot(&transcript),
-            Err(err) => PreviewSnapshot {
-                error: Some(format!("Failed to parse preview: {err}")),
-                ..PreviewSnapshot::default()
-            },
-        };
+        let snapshot = load_preview_snapshot(session, &self.policy);
         self.preview_cache.insert(cache_key, snapshot.clone());
         snapshot
     }
@@ -1505,10 +1501,11 @@ fn build_preview_header_lines(
         )
     };
     let turns = preview.turn_count;
+    let approx = if preview.turns_estimated { "~" } else { "" };
     let turns_part = if turns == 1 {
-        "1 turn".to_string()
+        format!("{approx}1 turn")
     } else {
-        format!("{turns} turns")
+        format!("{approx}{turns} turns")
     };
     let rel = format_relative_time(sel.updated_at.unwrap_or(sel.meta.timestamp));
     let mut suffix_parts = Vec::new();
@@ -1956,14 +1953,47 @@ fn extract_preview_entries(body: &[x_code_core::Message], max_entries: usize) ->
     entries.split_off(cut)
 }
 
-fn render_preview_snapshot(
-    transcript: &x_code_core::Transcript<x_code_core::Common>,
-) -> PreviewSnapshot {
-    const MAX_PREVIEW_ENTRIES: usize = 30;
+/// Q/A entries shown in the preview pane.
+const MAX_PREVIEW_ENTRIES: usize = 30;
 
+/// Loads just enough of the end of `session` to fill the preview pane.
+///
+/// Starts with the last `PREVIEW_INITIAL_MESSAGES` messages and widens the
+/// window while tool-heavy turns leave too few Q/A entries, so long sessions are
+/// never parsed in full just to show their last lines.
+fn load_preview_snapshot(session: &LocalSession, policy: &HandoffPolicy) -> PreviewSnapshot {
+    const PREVIEW_INITIAL_MESSAGES: usize = 120;
+    const PREVIEW_MAX_MESSAGES: usize = 7_680;
+
+    let mut limit = PREVIEW_INITIAL_MESSAGES;
+    loop {
+        let preview = match session.load_preview(policy, limit) {
+            Ok(preview) => preview,
+            Err(err) => {
+                return PreviewSnapshot {
+                    error: Some(format!("Failed to parse preview: {err}")),
+                    ..PreviewSnapshot::default()
+                };
+            }
+        };
+        let snapshot = render_preview_snapshot(&preview);
+        let loaded_everything = preview.transcript.body.len() < limit;
+        if snapshot.entries.len() >= MAX_PREVIEW_ENTRIES
+            || loaded_everything
+            || limit >= PREVIEW_MAX_MESSAGES
+        {
+            return snapshot;
+        }
+        limit = limit.saturating_mul(4);
+    }
+}
+
+fn render_preview_snapshot(preview: &Preview) -> PreviewSnapshot {
+    let transcript = &preview.transcript;
     PreviewSnapshot {
         model: transcript.meta.model.clone(),
-        turn_count: transcript.body.len(),
+        turn_count: preview.total_messages,
+        turns_estimated: preview.total_is_estimate,
         cwd: transcript.meta.cwd.clone(),
         entries: extract_preview_entries(&transcript.body, MAX_PREVIEW_ENTRIES),
         error: None,
@@ -2107,7 +2137,7 @@ mod tests {
         });
 
         let transcript = x_code_core::Transcript::new(meta, body);
-        let snap = render_preview_snapshot(&transcript);
+        let snap = render_preview_snapshot(&Preview::from_full(transcript, usize::MAX));
         assert!(snap.entries.len() <= 30);
         assert_eq!(snap.turn_count, 38);
 

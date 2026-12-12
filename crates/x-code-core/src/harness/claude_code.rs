@@ -10,10 +10,12 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -185,55 +187,128 @@ impl ToCommon for ClaudeCode {
             })
             .collect();
 
-        let active_indices = active_branch_indices(&nodes);
-        let mut messages = Vec::new();
+        let active = active_branch_indices(&nodes)
+            .into_iter()
+            .map(|idx| &transcript.body[idx]);
+        let messages = messages_from_records(active, transcript.meta.timestamp);
+        Ok(Transcript::new(transcript.meta.clone(), messages))
+    }
+}
 
-        for idx in active_indices {
-            let rec = &transcript.body[idx];
-            if !rec.is_conversational() {
-                continue;
-            }
-            let Some(msg_obj) = rec.raw.get("message").and_then(Value::as_object) else {
-                continue;
-            };
-            let role = match rec.record_type.as_str() {
-                "user" => Role::User,
-                "assistant" => Role::Assistant,
-                _ => continue,
-            };
+/// Converts records of the active branch (root → leaf order) into IR messages,
+/// skipping bookkeeping records and messages without any supported block.
+fn messages_from_records<'a>(
+    records: impl IntoIterator<Item = &'a ClaudeRecord>,
+    fallback_ts: DateTime<Utc>,
+) -> Vec<Message> {
+    let mut messages = Vec::new();
+    for rec in records {
+        if !rec.is_conversational() {
+            continue;
+        }
+        let Some(msg_obj) = rec.raw.get("message").and_then(Value::as_object) else {
+            continue;
+        };
+        let role = match rec.record_type.as_str() {
+            "user" => Role::User,
+            "assistant" => Role::Assistant,
+            _ => continue,
+        };
 
-            let blocks = parse_claude_content(msg_obj.get("content"));
-            if blocks.is_empty() {
-                continue;
-            }
-
-            let model = if role == Role::Assistant {
-                msg_obj
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned)
-            } else {
-                None
-            };
-            let stop_reason = if role == Role::Assistant {
-                msg_obj
-                    .get("stop_reason")
-                    .and_then(Value::as_str)
-                    .map(parse_stop_reason)
-            } else {
-                None
-            };
-
-            messages.push(Message {
-                role,
-                content: blocks,
-                timestamp: rec.timestamp.unwrap_or(transcript.meta.timestamp),
-                model,
-                stop_reason,
-            });
+        let blocks = parse_claude_content(msg_obj.get("content"));
+        if blocks.is_empty() {
+            continue;
         }
 
-        Ok(Transcript::new(transcript.meta.clone(), messages))
+        let model = if role == Role::Assistant {
+            msg_obj
+                .get("model")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        } else {
+            None
+        };
+        let stop_reason = if role == Role::Assistant {
+            msg_obj
+                .get("stop_reason")
+                .and_then(Value::as_str)
+                .map(parse_stop_reason)
+        } else {
+            None
+        };
+
+        messages.push(Message {
+            role,
+            content: blocks,
+            timestamp: rec.timestamp.unwrap_or(fallback_ts),
+            model,
+            stop_reason,
+        });
+    }
+    messages
+}
+
+/// Fields of one JSONL line needed to rebuild the active branch. Deserializing
+/// into this skips `message` and every other payload without allocating it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)]
+struct RecordHeader {
+    #[serde(rename = "type")]
+    record_type: Option<String>,
+    uuid: Option<String>,
+    parent_uuid: Option<String>,
+    timestamp: Option<Value>,
+    #[serde(default)]
+    is_compact_summary: bool,
+    #[serde(default)]
+    is_sidechain: bool,
+    #[serde(default)]
+    is_meta: bool,
+    #[serde(default)]
+    is_visible_in_transcript_only: bool,
+    message: Option<IgnoredAny>,
+}
+
+/// Result of [`ClaudeStore::load_tail_common`].
+#[derive(Debug)]
+pub struct TailLoad {
+    /// Metadata plus messages built from the tail records only.
+    pub transcript: Transcript<Common>,
+    /// Conversational records parsed for the tail.
+    pub records_read: usize,
+    /// Conversational records on the whole active branch. One message can span
+    /// several records (Claude Code writes each content block separately).
+    pub records_total: usize,
+}
+
+/// Position and tree links of one record, as indexed by [`ClaudeStore::load_tail_common`].
+struct IndexedRecord {
+    offset: u64,
+    len: usize,
+    uuid: Option<String>,
+    parent_uuid: Option<String>,
+    timestamp: Option<DateTime<Utc>>,
+    is_conversational: bool,
+}
+
+impl IndexedRecord {
+    fn from_header(header: RecordHeader, offset: u64, len: usize) -> Option<Self> {
+        let record_type = header.record_type?;
+        let is_conversational = matches!(record_type.as_str(), "user" | "assistant")
+            && !header.is_compact_summary
+            && !header.is_sidechain
+            && !header.is_meta
+            && !header.is_visible_in_transcript_only
+            && header.message.is_some();
+        Some(Self {
+            offset,
+            len,
+            uuid: header.uuid,
+            parent_uuid: header.parent_uuid,
+            timestamp: header.timestamp.as_ref().and_then(parse_timestamp),
+            is_conversational,
+        })
     }
 }
 
@@ -712,6 +787,88 @@ pub struct ClaudeStore {
 }
 
 impl ClaudeStore {
+    /// Loads only the last `max_records` conversational records of the active
+    /// branch.
+    ///
+    /// The file is streamed once to index record headers (message bodies are
+    /// skipped), the active branch is resolved exactly like [`ClaudeCode::to_common`],
+    /// and only the selected tail lines are then read and parsed in full. Memory
+    /// stays proportional to the tail instead of the file size.
+    pub fn load_tail_common(&self, path: &Path, max_records: usize) -> Result<TailLoad> {
+        let io_err = |source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        };
+        let mut reader = BufReader::new(File::open(path).map_err(io_err)?);
+        let mut index = Vec::new();
+        let mut line = Vec::new();
+        let mut offset = 0u64;
+        loop {
+            line.clear();
+            let read = reader.read_until(b'\n', &mut line).map_err(io_err)?;
+            if read == 0 {
+                break;
+            }
+            if let Ok(header) = serde_json::from_slice::<RecordHeader>(line.trim_ascii())
+                && let Some(rec) = IndexedRecord::from_header(header, offset, read)
+            {
+                index.push(rec);
+            }
+            offset += read as u64;
+        }
+        if index.is_empty() {
+            return Err(Error::Parse {
+                harness: ClaudeCode::NAME,
+                message: "no valid Claude Code JSONL records found".into(),
+            });
+        }
+
+        let nodes: Vec<TreeNode<'_>> = index
+            .iter()
+            .enumerate()
+            .map(|(i, rec)| TreeNode {
+                index: i,
+                id: rec.uuid.as_deref(),
+                parent_id: rec.parent_uuid.as_deref(),
+                timestamp: rec.timestamp,
+                is_conversational: rec.is_conversational,
+            })
+            .collect();
+        let conversational: Vec<usize> = active_branch_indices(&nodes)
+            .into_iter()
+            .filter(|&i| index[i].is_conversational)
+            .collect();
+        let total = conversational.len();
+        let tail = &conversational[total.saturating_sub(max_records)..];
+
+        let mut file = reader.into_inner();
+        let mut records = Vec::with_capacity(tail.len());
+        for &i in tail {
+            let rec = &index[i];
+            let mut buf = vec![0u8; rec.len];
+            file.seek(SeekFrom::Start(rec.offset)).map_err(io_err)?;
+            file.read_exact(&mut buf).map_err(io_err)?;
+            if let Ok(value) = serde_json::from_slice::<Value>(buf.trim_ascii())
+                && let Some(parsed) = ClaudeRecord::from_value(value)
+            {
+                records.push(parsed);
+            }
+        }
+
+        let mut meta = extract_meta(&records);
+        if meta.id.is_empty()
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            meta.id = stem.to_string();
+        }
+        let messages = messages_from_records(&records, meta.timestamp);
+        Ok(TailLoad {
+            transcript: Transcript::new(meta, messages),
+            records_read: tail.len(),
+            records_total: total,
+        })
+    }
+
     #[must_use]
     pub fn new(projects_dir: impl Into<PathBuf>) -> Self {
         Self {

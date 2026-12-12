@@ -38,6 +38,43 @@ enum Locator {
     Antigravity(PathBuf),
 }
 
+/// The tail of a session, as loaded by [`LocalSession::load_preview`].
+#[derive(Debug, Clone)]
+pub struct Preview {
+    /// Session metadata plus only the last messages.
+    pub transcript: Transcript<Common>,
+    /// Message count of the whole session (after [`HandoffPolicy`]).
+    pub total_messages: usize,
+    /// `true` when `total_messages` was extrapolated from the tail instead of counted.
+    pub total_is_estimate: bool,
+}
+
+/// Scales the messages found in `read` records up to `total` records.
+fn estimate_total(messages_in_tail: usize, read: usize, total: usize) -> usize {
+    if read == 0 {
+        return messages_in_tail;
+    }
+    let scaled = (u128::from(messages_in_tail as u64) * u128::from(total as u64)
+        + u128::from(read as u64) / 2)
+        / u128::from(read as u64);
+    usize::try_from(scaled).unwrap_or(usize::MAX)
+}
+
+impl Preview {
+    /// Keeps the last `max_messages` messages of an already fully loaded transcript.
+    #[must_use]
+    pub fn from_full(mut transcript: Transcript<Common>, max_messages: usize) -> Self {
+        let total_messages = transcript.body.len();
+        let skip = total_messages.saturating_sub(max_messages);
+        transcript.body.drain(..skip);
+        Self {
+            transcript,
+            total_messages,
+            total_is_estimate: false,
+        }
+    }
+}
+
 /// Summary of a newly written native target session.
 #[derive(Debug, Clone)]
 pub struct WrittenSession {
@@ -137,6 +174,36 @@ impl LocalSession {
     pub fn load_for_handoff(&self, policy: &HandoffPolicy) -> Result<Transcript<Common>> {
         let common = self.load_common()?;
         Ok(handoff::apply(&common, policy))
+    }
+
+    /// Loads only what a preview needs: the last `max_messages` messages (after
+    /// [`HandoffPolicy`]) plus the total message count.
+    ///
+    /// Cheaper than [`Self::load_for_handoff`] on long sessions because harnesses
+    /// with a tail reader skip parsing the older history. Falls back to a full
+    /// load when no tail reader exists or it fails.
+    pub fn load_preview(&self, policy: &HandoffPolicy, max_messages: usize) -> Result<Preview> {
+        // Read extra records: the handoff policy may drop some (e.g. non-core tool calls).
+        const OVERSCAN: usize = 4;
+        if let Locator::ClaudeCode(path) = &self.locator {
+            let store = ClaudeStore::new(path.parent().unwrap_or_else(|| Path::new(".")));
+            if let Ok(tail) = store.load_tail_common(path, max_messages.saturating_mul(OVERSCAN)) {
+                let mut preview =
+                    Preview::from_full(handoff::apply(&tail.transcript, policy), max_messages);
+                if tail.records_read < tail.records_total {
+                    // Only the tail was parsed: extrapolate its records-per-message ratio.
+                    preview.total_messages = estimate_total(
+                        preview.total_messages,
+                        tail.records_read,
+                        tail.records_total,
+                    );
+                    preview.total_is_estimate = true;
+                }
+                return Ok(preview);
+            }
+        }
+        let full = self.load_for_handoff(policy)?;
+        Ok(Preview::from_full(full, max_messages))
     }
 
     /// Converts this session and persists a brand-new native session into `target`.

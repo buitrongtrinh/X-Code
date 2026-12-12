@@ -790,3 +790,59 @@ fn opencode_v2_filters_subagents_and_saves_direct_sqlite_with_fk() {
     assert!(text.contains("cargo test"));
     assert!(text.contains("all green"));
 }
+
+#[test]
+fn claude_code_tail_load_matches_full_load_on_the_active_branch() {
+    use std::fmt::Write as _;
+
+    // A rewound conversation: `a_old` is abandoned, then the user continues from `u3`.
+    // Bookkeeping lines (no `message`) sit between turns, as in real files.
+    let mut jsonl = String::from(
+        r#"{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"ses-tail","timestamp":"2026-08-10T12:00:00Z","cwd":"/repo/app","message":{"role":"user","content":"first prompt"}}
+{"type":"assistant","uuid":"u2","parentUuid":"u1","sessionId":"ses-tail","timestamp":"2026-08-10T12:00:01Z","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"first answer"}]}}
+{"type":"file-history-snapshot","messageId":"x","snapshot":{"big":"payload"}}
+{"type":"user","uuid":"u3","parentUuid":"u2","sessionId":"ses-tail","timestamp":"2026-08-10T12:00:02Z","message":{"role":"user","content":"second prompt"}}
+{"type":"assistant","uuid":"a_old","parentUuid":"u3","sessionId":"ses-tail","timestamp":"2026-08-10T12:00:03Z","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ABANDONED"}]}}
+"#,
+    );
+    let mut parent = "u3".to_string();
+    for i in 0..40 {
+        let (role, uuid) = if i % 2 == 0 {
+            ("assistant", format!("a{i}"))
+        } else {
+            ("user", format!("p{i}"))
+        };
+        writeln!(
+            jsonl,
+            r#"{{"type":"{role}","uuid":"{uuid}","parentUuid":"{parent}","sessionId":"ses-tail","timestamp":"2026-08-10T12:01:{i:02}Z","message":{{"role":"{role}","model":"claude-opus-5-5","content":[{{"type":"text","text":"turn {i}"}}]}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            jsonl,
+            r#"{{"type":"last-prompt","lastPrompt":"ignored {i}"}}"#
+        )
+        .unwrap();
+        parent = uuid;
+    }
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("ses-tail.jsonl");
+    std::fs::write(&path, &jsonl).unwrap();
+    let store = ClaudeStore::new(dir.path());
+    let full = store.load_common(&path).unwrap();
+    assert_eq!(full.body.len(), 43);
+
+    for max in [1, 5, 43, 100] {
+        let tail = store.load_tail_common(&path, max).unwrap();
+        assert_eq!(tail.records_total, 43, "max={max}");
+        assert_eq!(tail.records_read, max.min(43), "max={max}");
+        let expected = &full.body[full.body.len() - max.min(43)..];
+        assert_eq!(tail.transcript.body, expected, "max={max}");
+        assert!(
+            tail.transcript
+                .body
+                .iter()
+                .all(|m| !matches!(&m.content[0], Block::Text { text } if text == "ABANDONED"))
+        );
+    }
+}

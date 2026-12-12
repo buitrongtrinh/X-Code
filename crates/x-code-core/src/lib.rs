@@ -15,8 +15,8 @@ pub use handoff::HandoffPolicy;
 pub use harness::HarnessId;
 pub use ir::{Block, EditOp, Message, Meta, Role, StopReason, TodoItem, Tool, ToolOutput};
 pub use local::{
-    LocalSession, WrittenSession, discover_all, discover_for_cwd, render_markdown, resolve_session,
-    resume_command, write_to_harness,
+    LocalSession, Preview, WrittenSession, discover_all, discover_for_cwd, render_markdown,
+    resolve_session, resume_command, write_to_harness,
 };
 pub use traits::{
     Common, Discovered, FromCommon, Harness, Saved, SessionReader, SessionWriter, TextParser,
