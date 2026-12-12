@@ -30,7 +30,7 @@ pub struct Transcript<H: Harness = Common> {
 | Trường | Kiểu | Ghi chú |
 | :--- | :--- | :--- |
 | `id` | `String` | Session ID từ harness nguồn (hoặc UUID mới khi ghi sang harness khác) |
-| `source_harness` | `Option<HarnessId>` | `claude_code` \| `codex` \| `opencode` \| `command_code` |
+| `source_harness` | `Option<HarnessId>` | `claude_code` \| `codex` \| `opencode` \| `command_code` \| `antigravity` |
 | `timestamp` | `DateTime<Utc>` | Thời điểm bắt đầu session |
 | `cwd` | `Option<String>` | Thư mục làm việc của session |
 | `git_branch` | `Option<String>` | Nhánh Git đang active (nếu có) |
@@ -158,17 +158,17 @@ Serialize với tag `"kind"` (`snake_case`):
 
 ---
 
-## 4. Bảng tổng hợp Mapping Block & Tool giữa 4 Agent
+## 4. Bảng tổng hợp Mapping Block & Tool giữa 5 Agent
 
-| Canonical IR | Claude Code | Codex CLI | Command Code (V3) | OpenCode |
-| :--- | :--- | :--- | :--- | :--- |
-| `Block::Text` | `text` | `input_text` / `output_text` | `text` | `part.type = "text"` |
-| `Block::Thinking` | `thinking` | `response_item` (`reasoning`) | `thinking` | `part.type = "reasoning"` |
-| `Block::Image` | `image` (`base64`) | `input_image` (`data:` URL) | `image` (`base64`) | `part.type = "file"` (`image/*`) |
-| `Tool::Write` | `Write` (`file_path`, `content`) | `apply_patch` (Add File) | `Write` (`file_path`, `content`) | `write` (`filePath`, `content`) |
-| `Tool::Edit` | `Edit` (`file_path`, `old_string`, `new_string`) | `apply_patch` (Update File) | `Edit` (`file_path`, `old_string`, `new_string`) | `edit` (`filePath`, `oldString`, `newString`) |
-| `Tool::MultiEdit` | `MultiEdit` (`file_path`, `edits`) | `apply_patch` (Update File) | `MultiEdit` (`file_path`, `edits`) | `multiedit` (`filePath`, `edits`) |
-| `Tool::Patch` | `ApplyPatch` (`patch`, `files`) | `apply_patch` | `ApplyPatch` (`patch`, `files`) | `patch` (`patch`, `files`) |
-| `Tool::Bash` | `Bash` (`command`, `workdir`) | `exec_command` (`cmd`, `workdir`) | `Bash` (`command`, `workdir`) | `bash` (`command`, `workdir`) |
-| `Tool::Read` | `Read` (`file_path`, `offset`, `limit`) | `function_call` (`Read`) | `Read` (`file_path`, `offset`, `limit`) | `read` (`filePath`, `offset`, `limit`) |
-| `Block::ToolResult` | `tool_result` (`content` string) | `function_call_output` / `custom_tool_call_output` / `exec_command_end` | `tool_result` (`content`: `[{"type":"text","text":...}]`) | Gộp trong `part.state` (`output`/`error`) |
+| Canonical IR | Claude Code | Codex CLI | Command Code (V3) | OpenCode | Antigravity |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `Block::Text` | `text` | `input_text` / `output_text` | `text` | `part.type = "text"` | `USER_INPUT` (`<USER_REQUEST>`) / `PLANNER_RESPONSE.content` |
+| `Block::Thinking` | `thinking` | `response_item` (`reasoning`) | `thinking` | `part.type = "reasoning"` | `PLANNER_RESPONSE.thinking` |
+| `Block::Image` | `image` (`base64`) | `input_image` (`data:` URL) | `image` (`base64`) | `part.type = "file"` (`image/*`) | *(chưa hỗ trợ trong JSONL transcript; bỏ qua khi ghi)* |
+| `Tool::Write` | `Write` (`file_path`, `content`) | `apply_patch` (Add File) | `Write` (`file_path`, `content`) | `write` (`filePath`, `content`) | `write_file` (`Path`, `Content`) |
+| `Tool::Edit` | `Edit` (`file_path`, `old_string`, `new_string`) | `apply_patch` (Update File) | `Edit` (`file_path`, `old_string`, `new_string`) | `edit` (`filePath`, `oldString`, `newString`) | `edit_file` (`Path`, `Target`, `Replacement`) |
+| `Tool::MultiEdit` | `MultiEdit` (`file_path`, `edits`) | `apply_patch` (Update File) | `MultiEdit` (`file_path`, `edits`) | `multiedit` (`filePath`, `edits`) | `edit_file` (`Path`, `Edits`) |
+| `Tool::Patch` | `ApplyPatch` (`patch`, `files`) | `apply_patch` | `ApplyPatch` (`patch`, `files`) | `patch` (`patch`, `files`) | `apply_patch` (`patch`, `files`) |
+| `Tool::Bash` | `Bash` (`command`, `workdir`) | `exec_command` (`cmd`, `workdir`) | `Bash` (`command`, `workdir`) | `bash` (`command`, `workdir`) | `run_command` (`CommandLine`) |
+| `Tool::Read` | `Read` (`file_path`, `offset`, `limit`) | `function_call` (`Read`) | `Read` (`file_path`, `offset`, `limit`) | `read` (`filePath`, `offset`, `limit`) | `read_file` (`Path`) |
+| `Block::ToolResult` | `tool_result` (`content` string) | `function_call_output` / `custom_tool_call_output` / `exec_command_end` | `tool_result` (`content`: `[{"type":"text","text":...}]`) | Gộp trong `part.state` (`output`/`error`) | `GENERIC` (`source: "MODEL"`, ghép FIFO theo `tool_calls`) |
