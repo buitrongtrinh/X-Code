@@ -1,47 +1,47 @@
-# X-Code — Đặc tả Canonical IR (`Transcript<Common>`)
+# X-Code — Canonical IR Specification (`Transcript<Common>`)
 
-> Tài liệu này mô tả chính xác biểu diễn trung gian chuẩn hóa (**Canonical IR**) và tầng **Clean Handoff Sanitizer** dựa trên `crates/x-code-core/src/ir.rs`, `traits.rs`, `handoff.rs` và `tree.rs`.
+> This document describes the normalized intermediate representation (**Canonical IR**) and the **Clean Handoff Sanitizer** layer exactly as implemented in `crates/x-code-core/src/ir.rs`, `traits.rs`, `handoff.rs`, and `tree.rs`.
 
 ---
 
-## 1. Luồng chuyển đổi qua Canonical IR
+## 1. Conversion Flow through the Canonical IR
 
-Mọi thao tác chuyển đổi chéo giữa 2 agent `A -> B` đều đi qua `Transcript<Common>` qua hàm `convert::<A, B>(transcript, policy)` trong `traits.rs`:
+Every cross-agent conversion `A -> B` goes through `Transcript<Common>` via `convert::<A, B>(transcript, policy)` in `traits.rs`:
 
 ```text
 Transcript<A> ──(A::to_common)──▶ Transcript<Common> ──(handoff::apply)──▶ Transcript<Common> ──(B::from_common)──▶ Transcript<B>
 ```
 
-Cấu trúc `Transcript<H>` được tham số hóa theo marker trait `Harness`:
+`Transcript<H>` is parameterized by the `Harness` marker trait:
 
 ```rust
 pub struct Transcript<H: Harness = Common> {
     pub meta: Meta,
-    pub body: H::Body, // Với Common, H::Body = Vec<Message>
+    pub body: H::Body, // For Common, H::Body = Vec<Message>
 }
 ```
 
 ---
 
-## 2. Cấu trúc dữ liệu `Transcript<Common>` (`ir.rs`)
+## 2. `Transcript<Common>` Data Structures (`ir.rs`)
 
-### 2.1. `Meta` — Metadata cấp session
+### 2.1. `Meta` — Session-level Metadata
 
-| Trường | Kiểu | Ghi chú |
+| Field | Type | Notes |
 | :--- | :--- | :--- |
-| `id` | `String` | Session ID từ harness nguồn (hoặc UUID mới khi ghi sang harness khác) |
+| `id` | `String` | Session ID from the source harness (or a new UUID when written to another harness) |
 | `source_harness` | `Option<HarnessId>` | `claude_code` \| `codex` \| `opencode` \| `command_code` \| `antigravity` |
-| `timestamp` | `DateTime<Utc>` | Thời điểm bắt đầu session |
-| `cwd` | `Option<String>` | Thư mục làm việc của session |
-| `git_branch` | `Option<String>` | Nhánh Git đang active (nếu có) |
-| `title` | `Option<String>` | Tiêu đề/tóm tắt; `effective_title()` lấy `title` hoặc dòng đầu tiên của user prompt đầu tiên (tối đa 72 ký tự) |
-| `model` | `Option<String>` | Model chính được ghi nhận |
-| `cli_version` | `Option<String>` | Phiên bản CLI tạo session |
+| `timestamp` | `DateTime<Utc>` | Session start time |
+| `cwd` | `Option<String>` | Session working directory |
+| `git_branch` | `Option<String>` | Active Git branch (if any) |
+| `title` | `Option<String>` | Title/summary; `effective_title()` returns `title` or the first line of the first user prompt (max 72 characters) |
+| `model` | `Option<String>` | Primary model recorded |
+| `cli_version` | `Option<String>` | Version of the CLI that created the session |
 
 ### 2.2. `Message`, `Role`, `StopReason`
 
 - **`Message`**:
-  - `role: Role` (`user` | `assistant`) — Theo quy ước Anthropic Messages, `Block::ToolResult` luôn nằm trên turn `Role::User`.
+  - `role: Role` (`user` | `assistant`) — Following the Anthropic Messages convention, `Block::ToolResult` always sits on a `Role::User` turn.
   - `content: Vec<Block>`
   - `timestamp: DateTime<Utc>`
   - `model: Option<String>`
@@ -54,21 +54,21 @@ pub struct Transcript<H: Harness = Common> {
   - `Error` (`"error"`)
   - `Other(String)`
 
-### 2.3. `Block` — 5 đơn vị nội dung trong `Message`
+### 2.3. `Block` — the 5 Content Units of a `Message`
 
-Serialize với tag `"type"` (`snake_case`):
+Serialized with tag `"type"` (`snake_case`):
 
-1. **`Text`**: `{ "type": "text", "text": "..." }` — Prompt người dùng hoặc nội dung trả lời của assistant.
-2. **`Thinking`**: `{ "type": "thinking", "text": "..." }` — Suy nghĩ/reasoning nội bộ (bị lọc mặc định trong Clean Handoff).
-3. **`ToolUse`**: `{ "type": "tool_use", "id": "...", "tool": <Tool> }` — Lời gọi tool trên turn `Role::Assistant`.
-4. **`ToolResult`**: `{ "type": "tool_result", "tool_use_id": "...", "content": <ToolOutput>, "is_error": bool }` — Kết quả tool trên turn `Role::User`. `ToolOutput` là `Text(String)` hoặc `Json(Value)` (`#[serde(untagged)]`).
-5. **`Image`**: `{ "type": "image", "media_type": "image/png", "data": "<base64>" }` — Ảnh inline dạng base64.
+1. **`Text`**: `{ "type": "text", "text": "..." }` — A user prompt or assistant reply text.
+2. **`Thinking`**: `{ "type": "thinking", "text": "..." }` — Internal thinking/reasoning (filtered out by default in Clean Handoff).
+3. **`ToolUse`**: `{ "type": "tool_use", "id": "...", "tool": <Tool> }` — A tool call on a `Role::Assistant` turn.
+4. **`ToolResult`**: `{ "type": "tool_result", "tool_use_id": "...", "content": <ToolOutput>, "is_error": bool }` — A tool result on a `Role::User` turn. `ToolOutput` is either `Text(String)` or `Json(Value)` (`#[serde(untagged)]`).
+5. **`Image`**: `{ "type": "image", "media_type": "image/png", "data": "<base64>" }` — Inline base64 image.
 
-### 2.4. `Tool` — 10 variant chuẩn hóa
+### 2.4. `Tool` — 10 Normalized Variants
 
-Serialize với tag `"kind"` (`snake_case`):
+Serialized with tag `"kind"` (`snake_case`):
 
-| Variant | Trường dữ liệu | Nhóm |
+| Variant | Fields | Group |
 | :--- | :--- | :--- |
 | `Write` | `file_path: String`, `content: String` | Core edit/exec |
 | `Edit` | `file_path: String`, `old_string: String`, `new_string: String`, `replace_all: bool` | Core edit/exec |
@@ -81,10 +81,10 @@ Serialize với tag `"kind"` (`snake_case`):
 | `Todo` | `items: Vec<TodoItem>` (`TodoItem { content, status }`) | Core plan/todo |
 | `Other` | `name: String`, `input: Value` | Non-core (MCP/custom/subagent) |
 
-- **`normalize_tool(name, input)`**: Chuẩn hóa tên tool và key input bất kể `snake_case` hay `camelCase` (`file_path`/`filePath`/`path`, `old_string`/`oldString`/`old_text`, `cmd`/`command`, mảng shell `["bash", "-lc", "..."]`, ...).
-- **`Tool::to_claude_shape(&self)`**: Trả về `(name, json_object_input)` theo chuẩn `snake_case` của Anthropic/Claude (`Write`, `Edit`, `MultiEdit`, `ApplyPatch`, `Bash`, `Read`).
+- **`normalize_tool(name, input)`**: Normalizes tool names and input keys regardless of `snake_case` or `camelCase` (`file_path`/`filePath`/`path`, `old_string`/`oldString`/`old_text`, `cmd`/`command`, shell arrays `["bash", "-lc", "..."]`, ...).
+- **`Tool::to_claude_shape(&self)`**: Returns `(name, json_object_input)` in the Anthropic/Claude `snake_case` convention (`Write`, `Edit`, `MultiEdit`, `ApplyPatch`, `Bash`, `Read`).
 
-### 2.5. Ví dụ JSON của `Transcript<Common>`
+### 2.5. `Transcript<Common>` JSON Example
 
 ```json
 {
@@ -141,29 +141,29 @@ Serialize với tag `"kind"` (`snake_case`):
 
 ## 3. Clean Handoff Sanitizer (`handoff.rs`)
 
-### 3.1. `HandoffPolicy` (giá trị mặc định `clean_handoff()`)
+### 3.1. `HandoffPolicy` (defaults from `clean_handoff()`)
 
-| Trường | Mặc định | Ý nghĩa |
+| Field | Default | Meaning |
 | :--- | :--- | :--- |
-| `keep_thinking` | `false` | Giữ hay bỏ `Block::Thinking` (`--keep-thinking`) |
-| `keep_non_core_tools` | `false` | Giữ hay bỏ `Tool::Other` (`--keep-non-core-tools`) |
-| `keep_read_tools` | `true` | Giữ hay bỏ `Tool::Read` (tắt bằng `--edits-only`) |
-| `keep_web_tools` | `true` | Giữ hay bỏ `Tool::WebSearch` và `Tool::WebFetch` (tắt bằng `--no-web-tools`) |
-| `keep_todo_tools` | `true` | Giữ hay bỏ `Tool::Todo` (tắt bằng `--no-todo-tools`) |
-| `repair_orphan_tool_uses` | `true` | Chèn `ToolResult { is_error: true, content: "[interrupted]" }` nếu `ToolUse` bị ngắt giữa chừng |
-| `merge_adjacent_roles` | `true` | Gộp các `Message` liền kề có cùng `Role` sau khi lọc |
+| `keep_thinking` | `false` | Keep or drop `Block::Thinking` (`--keep-thinking`) |
+| `keep_non_core_tools` | `false` | Keep or drop `Tool::Other` (`--keep-non-core-tools`) |
+| `keep_read_tools` | `true` | Keep or drop `Tool::Read` (disable with `--edits-only`) |
+| `keep_web_tools` | `true` | Keep or drop `Tool::WebSearch` and `Tool::WebFetch` (disable with `--no-web-tools`) |
+| `keep_todo_tools` | `true` | Keep or drop `Tool::Todo` (disable with `--no-todo-tools`) |
+| `repair_orphan_tool_uses` | `true` | Insert `ToolResult { is_error: true, content: "[interrupted]" }` when a `ToolUse` was interrupted |
+| `merge_adjacent_roles` | `true` | Merge adjacent `Message`s with the same `Role` after filtering |
 
-### 3.2. Quy trình `handoff::apply(transcript, policy)`
+### 3.2. The `handoff::apply(transcript, policy)` Pipeline
 
-1. Xác định tập `kept_tool_ids` dựa trên `policy.allows_tool(tool)`.
-2. Lọc từng `Block` trong mỗi `Message`: giữ `Text`, `Image`, `Thinking` (nếu `keep_thinking`), `ToolUse` (nếu `id` thuộc `kept_tool_ids`), `ToolResult` (chỉ khi `tool_use_id` thuộc `kept_tool_ids`).
-3. Loại bỏ `Message` bị rỗng `content`.
-4. Vá `ToolUse` mồ côi (chưa có `ToolResult` tương ứng) bằng `ToolResult` tổng hợp `[interrupted]` trên turn `Role::User`, đồng thời loại bỏ `ToolResult` mồ côi.
-5. Nếu `merge_adjacent_roles == true`, gộp các turn liên tiếp cùng `Role` để đảm bảo cấu trúc hội thoại hợp lệ.
+1. Compute the `kept_tool_ids` set from `policy.allows_tool(tool)`.
+2. Filter each `Block` of every `Message`: keep `Text`, `Image`, `Thinking` (if `keep_thinking`), `ToolUse` (if its `id` is in `kept_tool_ids`), and `ToolResult` (only if its `tool_use_id` is in `kept_tool_ids`).
+3. Drop `Message`s whose `content` became empty.
+4. Repair orphaned `ToolUse` blocks (no matching `ToolResult`) with a synthetic `[interrupted]` `ToolResult` on a `Role::User` turn, and drop orphaned `ToolResult` blocks.
+5. If `merge_adjacent_roles == true`, merge consecutive turns with the same `Role` to keep the conversation structure valid.
 
 ---
 
-## 4. Bảng tổng hợp Mapping Block & Tool giữa 5 Agent
+## 4. Block & Tool Mapping Across the 5 Agents
 
 | Canonical IR | Claude Code | Codex CLI | Command Code (V3) | OpenCode | Antigravity |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -179,4 +179,4 @@ Serialize với tag `"kind"` (`snake_case`):
 | `Tool::WebSearch` | `WebSearch` (`query`) | `web_search` / `function_call` | `WebSearch` (`query`) | `websearch` (`query`) | `search_web` (`query`) |
 | `Tool::WebFetch` | `WebFetch` (`url`, `prompt`) | `function_call` (`WebFetch`) | `WebFetch` (`url`, `prompt`) | `webfetch` (`url`, `prompt`) | `read_url_content` (`Url`) |
 | `Tool::Todo` | `TodoWrite` (`todos`) | `update_plan` / `function_call` | `TodoWrite` (`todos`) | `todowrite` (`todos`) | `update_steps` (`steps`) |
-| `Block::ToolResult` | `tool_result` (`content` string) | `function_call_output` / `custom_tool_call_output` / `exec_command_end` | `tool_result` (`content`: `[{"type":"text","text":...}]`) | Gộp trong `part.state` (`output`/`error`) | `GENERIC` (`source: "MODEL"`, ghép FIFO theo `tool_calls`) |
+| `Block::ToolResult` | `tool_result` (`content` string) | `function_call_output` / `custom_tool_call_output` / `exec_command_end` | `tool_result` (`content`: `[{"type":"text","text":...}]`) | Merged into `part.state` (`output`/`error`) | `GENERIC` (`source: "MODEL"`, paired FIFO with `tool_calls`) |

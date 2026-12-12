@@ -35,17 +35,17 @@ def gh(*args: str) -> str:
 
 
 def body_for(entry: dict) -> str:
-    versions = ", ".join(f"`{v}` ×{n}" for v, n in sorted(entry["session_versions"].items())) or "(không rõ)"
+    versions = ", ".join(f"`{v}` ×{n}" for v, n in sorted(entry["session_versions"].items())) or "(unknown)"
     rows = "\n".join(
         f"| `{f['session']}` | {f['stage']} | `{f['kind']}` |" for f in entry["failures"][:50]
     )
     return (
-        f"Test local trên session thật của **{entry['variant']}** bị lỗi "
-        f"({len(entry['failures'])}/{entry['tested']} session).\n\n"
-        f"- `verified_version` hiện tại: `{entry['verified_version']}`\n"
-        f"- Version agent ghi trong các session đã test: {versions}\n\n"
-        f"| Session | Bước | Loại lỗi |\n|---|---|---|\n{rows}\n\n"
-        "Chạy lại để xem chi tiết lỗi (chỉ hiển thị ở máy local):\n\n"
+        f"The local real-session test failed for **{entry['variant']}** "
+        f"({len(entry['failures'])}/{entry['tested']} sessions).\n\n"
+        f"- Current `verified_version`: `{entry['verified_version']}`\n"
+        f"- Agent versions recorded in the tested sessions: {versions}\n\n"
+        f"| Session | Stage | Error kind |\n|---|---|---|\n{rows}\n\n"
+        "Re-run locally to see full error details (they are never uploaded):\n\n"
         "```sh\ncargo run -q -p x-code-core --example compat_local -- --limit 20\n```\n\n"
         f"<!-- compat-local:{entry['variant']} -->"
     )
@@ -69,7 +69,7 @@ def main() -> int:
 
     failing = [e for e in report if e["failures"]]
     if not failing:
-        print("Tất cả agent đều pass.")
+        print("All agents passed.")
         return 0
 
     if not args.dry_run:
@@ -89,7 +89,7 @@ def main() -> int:
         existing = next((i for i in open_issues if marker in (i.get("body") or "")), None)
         if existing:
             gh("issue", "edit", str(existing["number"]), "--body", body)
-            gh("issue", "comment", str(existing["number"]), "--body", "Test local chạy lại, vẫn còn lỗi. Đã cập nhật bảng ở mô tả.")
+            gh("issue", "comment", str(existing["number"]), "--body", "Local test re-run still fails; the table in the description has been updated.")
             print(f"updated issue #{existing['number']}: {title}")
         else:
             url = gh("issue", "create", "--title", title, "--label", ",".join(LABELS), "--body", body).strip()

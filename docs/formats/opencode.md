@@ -1,54 +1,54 @@
-# Định dạng Session — OpenCode
+# Session Format — OpenCode
 
-> Đối chiếu từ `crates/x-code-core/src/harness/opencode.rs` và `crates/x-code-core/tests/parsers.rs`.
-> Phiên bản hỗ trợ: `>= 2.0.0` (verified: `2.4.4`).
-
----
-
-## 1. Vị trí lưu trữ & Lệnh Resume
-
-- **Cơ sở dữ liệu SQLite**: `~/.local/share/opencode/opencode.db` (ưu tiên lần lượt `$OPENCODE_DB`, `$OPENCODE_DATA/opencode.db`, `$XDG_DATA_HOME/opencode/opencode.db`, rồi mặc định `~/.local/share/opencode/opencode.db`).
-- **Định dạng trao đổi JSON (`TextParser`/`TextSerializer`)**: `OpenCodeExport { info, messages }` (tương thích `opencode session export` / `import`).
-- **Lệnh resume gốc**: `opencode -s <id>`
+> Cross-checked against `crates/x-code-core/src/harness/opencode.rs` and `crates/x-code-core/tests/parsers.rs`.
+> Supported versions: `>= 2.0.0` (verified: `2.5.1`).
 
 ---
 
-## 2. Hai Schema SQLite được hỗ trợ
+## 1. Storage Location & Resume Command
 
-`OpenCodeStore` tự động nhận diện cả 2 thế hệ schema trong `opencode.db`. Khi `discover`, tự động bỏ qua các session đã archive (`time_archived IS NOT NULL`) và các session con của sub-agent (`parent_id IS NOT NULL` khi cột `parent_id` tồn tại):
+- **SQLite database**: `~/.local/share/opencode/opencode.db` (resolved in order from `$OPENCODE_DB`, `$OPENCODE_DATA/opencode.db`, `$XDG_DATA_HOME/opencode/opencode.db`, then the default `~/.local/share/opencode/opencode.db`).
+- **JSON interchange format (`TextParser`/`TextSerializer`)**: `OpenCodeExport { info, messages }` (compatible with `opencode session export` / `import`).
+- **Native resume command**: `opencode -s <id>`
+
+---
+
+## 2. The Two Supported SQLite Schemas
+
+`OpenCodeStore` auto-detects both schema generations in `opencode.db`. During `discover`, it skips archived sessions (`time_archived IS NOT NULL`) and sub-agent child sessions (`parent_id IS NOT NULL` when the `parent_id` column exists):
 
 1. **Schema v1**:
    - `session` (`id`, `directory`, `title`, `version`, `time_created`, `time_updated`, `time_archived`, `model`, `revert`)
-   - `message` (`id`, `session_id`, `time_created`, `[time_updated]`, `data` JSON) — sắp xếp `ORDER BY time_created ASC, id ASC`
-   - `part` (`id`, `message_id`, `session_id`, `[time_created]`, `[time_updated]`, `data` JSON) — sắp xếp `ORDER BY id ASC`
+   - `message` (`id`, `session_id`, `time_created`, `[time_updated]`, `data` JSON) — ordered by `ORDER BY time_created ASC, id ASC`
+   - `part` (`id`, `message_id`, `session_id`, `[time_created]`, `[time_updated]`, `data` JSON) — ordered by `ORDER BY id ASC`
 2. **Schema v2**:
    - `session_v2`
-   - `session_message` (`id`, `type`, `data` JSON) — sắp xếp `ORDER BY seq ASC, time_created ASC`
-   - `session_part` (`message_id`, `data` JSON) — sắp xếp `ORDER BY ordinal ASC`
+   - `session_message` (`id`, `type`, `data` JSON) — ordered by `ORDER BY seq ASC, time_created ASC`
+   - `session_part` (`message_id`, `data` JSON) — ordered by `ORDER BY ordinal ASC`
 
 ---
 
-## 3. Cấu trúc `OpenCodeExport` (`info` + `messages`)
+## 3. `OpenCodeExport` Structure (`info` + `messages`)
 
 ### 3.1. `info` (`OpenCodeSessionInfo`)
-- `id` (dạng `ses_...`), `slug`, `directory` (hoặc `location.directory`), `title`, `version`, `model` (`{ id, modelID, providerID }`), `revert` (chứa `messageID` mốc undo), `time: { created, updated }` (epoch milliseconds).
+- `id` (`ses_...`), `slug`, `directory` (or `location.directory`), `title`, `version`, `model` (`{ id, modelID, providerID }`), `revert` (holds the undo-point `messageID`), `time: { created, updated }` (epoch milliseconds).
 
 ### 3.2. `messages` (`OpenCodeMessageEntry`)
 - **V1**: `{"info": { "id", "sessionID", "role", "modelID", "providerID", "finish", "time": {...} }, "parts": [...]}`
-- **V2**: object phẳng `{ "id", "type"|"role", "text", "files", "content", "time": {...} }`
+- **V2**: flat object `{ "id", "type"|"role", "text", "files", "content", "time": {...} }`
 
-### 3.3. Các loại `part` trong mỗi message
-- `"text"`: bỏ qua nếu `synthetic: true`; còn lại map sang `Block::Text`.
-- `"file"`: nếu `mime` bắt đầu bằng `"image/"` và `url` dạng `data:<mime>;base64,...` → `Block::Image`.
-- `"reasoning"`: map sang `Block::Thinking`.
-- `"step-start"`: marker đầu lượt assistant (tự thêm khi `FromCommon`).
+### 3.3. `part` Types in Each Message
+- `"text"`: skipped if `synthetic: true`; otherwise mapped to `Block::Text`.
+- `"file"`: if `mime` starts with `"image/"` and `url` is a `data:<mime>;base64,...` URL → `Block::Image`.
+- `"reasoning"`: mapped to `Block::Thinking`.
+- `"step-start"`: marker at the start of an assistant step (added automatically by `FromCommon`).
 - `"tool"`:
-  - **v1** dùng `tool`, `callID`, `state.output`; **v2** dùng `name` (vd `shell`, `edit`, `read`, `write`), `id`, `state.content`, với input dùng key `path` / `command` / `oldString` / `newString`.
-  - `state` chứa `status` (`"completed"` | `"error"`), `input`, `output`/`content`/`error`, `title`, `metadata`, `time`.
+  - **v1** uses `tool`, `callID`, `state.output`; **v2** uses `name` (e.g. `shell`, `edit`, `read`, `write`), `id`, `state.content`, with input keys `path` / `command` / `oldString` / `newString`.
+  - `state` contains `status` (`"completed"` | `"error"`), `input`, `output`/`content`/`error`, `title`, `metadata`, `time`.
 
 ---
 
-## 4. Ví dụ JSON `OpenCodeExport` (V1)
+## 4. `OpenCodeExport` JSON Example (V1)
 
 ```json
 {
@@ -92,12 +92,12 @@
 
 ---
 
-## 5. Quy tắc chuyển đổi (`ToCommon` & `FromCommon`)
+## 5. Conversion Rules (`ToCommon` & `FromCommon`)
 
 - **`ToCommon`**:
-  - **Xử lý `revert`**: trích `messageID` từ `info.revert`; khi duyệt `messages`, gặp đúng `entry.id() == cutoff` thì `break` (loại bỏ các message từ mốc revert trở đi).
-  - **Tách part `"tool"`**: mỗi part `"tool"` có `state.status` là `"completed"` hoặc `"error"` được tách thành **2 turn**: `Role::Assistant` (`Block::ToolUse`) nối tiếp ngay bằng `Role::User` (`Block::ToolResult`).
+  - **`revert` handling**: extract `messageID` from `info.revert`; while iterating `messages`, `break` as soon as `entry.id() == cutoff` (dropping every message from the revert point onward).
+  - **Splitting `"tool"` parts**: each `"tool"` part whose `state.status` is `"completed"` or `"error"` is split into **2 turns**: `Role::Assistant` (`Block::ToolUse`) immediately followed by `Role::User` (`Block::ToolResult`).
 - **`FromCommon` & `OpenCodeStore::save`**:
-  - Tìm `Block::ToolResult` ở các turn kế tiếp khớp `id` của `ToolUse` (`find_following_tool_result`) để gộp vào `state` (`completed`/`output` hoặc `error`) của part `"tool"` trong turn `Assistant`.
-  - Dùng tên tool viết thường (`bash`, `write`, `edit`, `multiedit`, `patch`, `read`) và key `camelCase` (`filePath`, `oldString`, `newString`, `replaceAll`).
-  - Khi ghi vào SQLite, ưu tiên `opencode session import` CLI; nếu fallback sang ghi SQLite trực tiếp (`save_sqlite_direct`), tự động phân nhánh ghi đúng vào schema v2 (`project` + `session_v2` + `session_message` + `session_part`) hoặc v1 (`session` + `message` + `part`) tùy layout của DB.
+  - Find the `Block::ToolResult` in following turns that matches the `ToolUse` `id` (`find_following_tool_result`) and merge it into the `state` (`completed`/`output` or `error`) of the `"tool"` part on the `Assistant` turn.
+  - Use lowercase tool names (`bash`, `write`, `edit`, `multiedit`, `patch`, `read`) and `camelCase` keys (`filePath`, `oldString`, `newString`, `replaceAll`).
+  - When writing to SQLite, prefer the `opencode session import` CLI; when falling back to direct SQLite writes (`save_sqlite_direct`), automatically write to the matching schema — v2 (`project` + `session_v2` + `session_message` + `session_part`) or v1 (`session` + `message` + `part`) — depending on the DB layout.

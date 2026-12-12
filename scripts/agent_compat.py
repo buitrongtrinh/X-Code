@@ -266,24 +266,24 @@ def flag_present(help_text: str, flag: str) -> bool:
 
 def check_cli(res: Result, cfg: dict, sandbox: Path) -> None:
     if "npm" not in cfg:
-        res.notes.append("CLI surface: không có bản phân phối npm, bỏ qua kiểm tra `--help`.")
+        res.notes.append("CLI surface: no npm distribution, `--help` check skipped.")
         return
     if not shutil.which("npm"):
-        res.failures.append("CLI surface: không có `npm` để cài agent.")
+        res.failures.append("CLI surface: `npm` is not available to install the agent.")
         return
     try:
         new_help = npm_help(cfg["npm"], res.latest, cfg["bin"], sandbox)
     except Exception as e:  # noqa: BLE001
-        res.failures.append(f"CLI surface: không chạy được `{cfg['bin']} --help` bản {res.latest}: {e}")
+        res.failures.append(f"CLI surface: could not run `{cfg['bin']} --help` for {res.latest}: {e}")
         return
     missing = [f for f in cfg["help_requires"] if not flag_present(new_help, f)]
     if missing:
         res.failures.append(
-            f"CLI surface: `{cfg['bin']} --help` bản {res.latest} không còn {', '.join(f'`{m}`' for m in missing)}."
+            f"CLI surface: `{cfg['bin']} --help` in {res.latest} no longer lists {', '.join(f'`{m}`' for m in missing)}."
         )
     else:
         res.notes.append(
-            f"CLI surface: vẫn có {', '.join(f'`{f}`' for f in cfg['help_requires'])}."
+            f"CLI surface: still lists {', '.join(f'`{f}`' for f in cfg['help_requires'])}."
         )
 
 
@@ -381,7 +381,7 @@ def check_schema(res: Result, cfg: dict) -> None:
     try:
         old, new = github_tree(repo, old_tag), github_tree(repo, new_tag)
     except Exception as e:  # noqa: BLE001
-        res.failures.append(f"Schema: không lấy được cây mã nguồn {repo} ({old_tag} / {new_tag}): {e}")
+        res.failures.append(f"Schema: could not fetch the source tree of {repo} ({old_tag} / {new_tag}): {e}")
         return
 
     rules = [(re.compile(rule[0]), rule[1], rule[2] if len(rule) > 2 else {}) for rule in sc["files"]]
@@ -392,7 +392,7 @@ def check_schema(res: Result, cfg: dict) -> None:
                 watched[path] = (mode, opts)
                 break
     if not watched:
-        res.failures.append("Schema: không tìm thấy file schema nào; cần cập nhật `files` trong scripts/agent_compat.py.")
+        res.failures.append("Schema: no watched schema files found; update `files` in scripts/agent_compat.py.")
         return
 
     problems: list[str] = []
@@ -404,12 +404,12 @@ def check_schema(res: Result, cfg: dict) -> None:
             before = raw_file(repo, old_tag, path) if path in old else ""
             after = raw_file(repo, new_tag, path) if path in new else ""
         except Exception as e:  # noqa: BLE001
-            problems.append(f"  - `{path}`: không tải được ({e})")
+            problems.append(f"  - `{path}`: download failed ({e})")
             continue
         if mode == "migration":
             hits = migration_hits(after, sc["tables"]) if path not in old or before != after else []
             if path not in new:
-                problems.append(f"  - `{path}`: migration bị xoá")
+                problems.append(f"  - `{path}`: migration removed")
             elif hits:
                 problems.append(f"  - `{path}`: " + "; ".join(f"`{h}`" for h in hits[:5]))
             else:
@@ -426,16 +426,16 @@ def check_schema(res: Result, cfg: dict) -> None:
         detail = [f"    + {x[:160]}" for x in added[:12]] + [f"    - {x[:160]}" for x in removed[:12]]
         more = len(added) + len(removed) - len(detail)
         if more > 0:
-            detail.append(f"    … và {more} dòng khác")
-        problems.append(f"  - `{path}` (+{len(added)} / -{len(removed)} dòng định nghĩa):\n```diff\n" + "\n".join(detail) + "\n```")
+            detail.append(f"    … and {more} more lines")
+        problems.append(f"  - `{path}` (+{len(added)} / -{len(removed)} definition lines):\n```diff\n" + "\n".join(detail) + "\n```")
 
     if problems:
         res.failures.append(
-            f"Schema: {len(problems)} file định nghĩa format đổi ([compare]({compare})):\n" + "\n".join(problems)
+            f"Schema: {len(problems)} format-defining file(s) changed ([compare]({compare})):\n" + "\n".join(problems)
         )
     else:
-        suffix = f"; {len(benign)} file có sửa nhưng không đổi định nghĩa dữ liệu" if benign else ""
-        res.notes.append(f"Schema: {len(watched)} file theo dõi, không đổi định nghĩa dữ liệu{suffix} ([compare]({compare})).")
+        suffix = f"; {len(benign)} file(s) edited without data-definition changes" if benign else ""
+        res.notes.append(f"Schema: {len(watched)} watched file(s), no data-definition changes{suffix} ([compare]({compare})).")
 
 
 # Lines about other surfaces / pure UI that never touch on-disk sessions.
@@ -453,7 +453,7 @@ def check_changelog(res: Result, cfg: dict) -> None:
     try:
         text = http_get(cl["url"])
     except Exception as e:  # noqa: BLE001
-        res.failures.append(f"Changelog: không tải được {cl['url']}: {e}")
+        res.failures.append(f"Changelog: could not download {cl['url']}: {e}")
         return
     entries = antigravity_cli_versions(text) if cl["kind"] == "antigravity_cli" else markdown_h2_versions(text)
     lo, hi = semver(res.verified), semver(res.latest)
@@ -466,10 +466,10 @@ def check_changelog(res: Result, cfg: dict) -> None:
                 hits.append(f"  - **{v}**: {text_line[:240]}")
     if hits:
         res.failures.append(
-            f"Changelog: {len(hits)} dòng nhắc tới session/storage trong {len(span)} bản ({cl['url']}):\n" + "\n".join(hits[:40])
+            f"Changelog: {len(hits)} line(s) mentioning sessions/storage across {len(span)} release(s) ({cl['url']}):\n" + "\n".join(hits[:40])
         )
     else:
-        res.notes.append(f"Changelog: {len(span)} bản mới, không có dòng nào nhắc tới format session/storage.")
+        res.notes.append(f"Changelog: {len(span)} new release(s), none mention the session/storage format.")
 
 
 # --------------------------------------------------------------------------
@@ -499,12 +499,12 @@ def ensure_labels() -> None:
 
 def issue_body(r: Result) -> str:
     fails = "\n".join(f"- {f}" for f in r.failures)
-    notes = "\n".join(f"- {n}" for n in r.notes) or "- (không có)"
+    notes = "\n".join(f"- {n}" for n in r.notes) or "- (none)"
     return (
-        f"`{r.name}` đã ra **{r.latest}**, X-Code mới verify tới **{r.verified}**.\n\n"
-        f"### Cần kiểm tra\n{fails}\n\n### Đã pass\n{notes}\n\n"
-        f"Sau khi sửa codec (nếu cần), nâng `verified_version` cho `{r.variant}` trong "
-        f"`crates/x-code-core/src/harness/mod.rs` lên `{r.latest}` rồi đóng issue này.\n\n"
+        f"`{r.name}` released **{r.latest}**; X-Code is only verified up to **{r.verified}**.\n\n"
+        f"### Needs review\n{fails}\n\n### Passed\n{notes}\n\n"
+        f"After fixing the codec (if needed), bump `verified_version` for `{r.variant}` in "
+        f"`crates/x-code-core/src/harness/mod.rs` to `{r.latest}` and close this issue.\n\n"
         f"<!-- agent-compat:{r.variant}:{r.latest} -->"
     )
 
@@ -522,7 +522,7 @@ def file_issue(r: Result) -> None:
         log(f"  -> issue #{existing['number']} already tracks {r.latest}")
     else:
         gh("issue", "edit", str(existing["number"]), "--title", title, "--body", issue_body(r))
-        gh("issue", "comment", str(existing["number"]), "--body", f"Upstream đã lên **{r.latest}**, mô tả issue đã được cập nhật.")
+        gh("issue", "comment", str(existing["number"]), "--body", f"Upstream moved to **{r.latest}**; the issue description has been updated.")
         log(f"  -> updated issue #{existing['number']} to {r.latest}")
 
 
@@ -535,7 +535,7 @@ def open_bump_pr(passed: list[Result]) -> None:
     git("commit", "-m", f"chore(compat): bump verified agent versions\n\n{summary}")
     git("push", "--force", "origin", BUMP_BRANCH)
 
-    body = "Tự động mở bởi `.github/workflows/agent-compat.yml`. PR chỉ đổi `verified_version`.\n\n"
+    body = "Opened automatically by `.github/workflows/agent-compat.yml`. This PR only changes `verified_version`.\n\n"
     for r in passed:
         body += f"### {r.name}: {r.verified} → {r.latest}\n" + "\n".join(f"- {n}" for n in r.notes) + "\n\n"
     prs = json.loads(gh("pr", "list", "--head", BUMP_BRANCH, "--state", "open", "--json", "number"))
@@ -580,7 +580,7 @@ def main() -> int:
                 latest = latest_version(variant, cfg)
             except Exception as e:  # noqa: BLE001
                 log(f"[{variant}] cannot resolve latest version: {e}")
-                r = Result(variant, cfg["name"], cur, "?", failures=[f"Không tra được version mới nhất: {e}"])
+                r = Result(variant, cfg["name"], cur, "?", failures=[f"Could not resolve the latest version: {e}"])
                 results.append(r)
                 continue
             if semver(latest) <= semver(cur):

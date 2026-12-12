@@ -1,29 +1,29 @@
 # X-Code — Architecture & Design Specification
 
-> **Mục tiêu:** Xây dựng **X-Code** (`x-code` / `xc`) bằng **Rust** — Universal Coding Agent Launcher & Cross-Agent Session Hub kèm hệ thống slash-command/plugin **`/superresume`**, cho phép khởi chạy, quản lý, chuyển nóng qua PTY (`Ctrl+]`), đọc, chuyển đổi và tiếp tục (native resume) session giữa các coding agent trên máy local.
+> **Goal:** Build **X-Code** (`x-code` / `xc`) in **Rust** — a Universal Coding Agent Launcher & Cross-Agent Session Hub with a **`/superresume`** slash-command/plugin system that lets you launch, manage, hot-switch via PTY (`Ctrl+]`), read, convert, and continue (native resume) sessions across coding agents on the local machine.
 
 ---
 
-## 1. Phạm vi phiên bản v1
+## 1. v1 Scope
 
-Phiên bản v1 tập trung **100% Native Read & Native Write** (không dùng workaround prompt-only hay hack binary đóng kín), hỗ trợ **4 coding agent** local-first phổ biến nhất:
+v1 focuses on **100% Native Read & Native Write** (no prompt-only workarounds or hacks into closed binaries), supporting the **4 most popular local-first coding agents**:
 
-| Agent | CLI | Lưu trữ Local | Định dạng | Mô hình Rewind / Fork | Lệnh Resume gốc |
+| Agent | CLI | Local Storage | Format | Rewind / Fork Model | Native Resume Command |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Claude Code** | `claude` | `~/.claude/projects/<encoded-cwd>/<uuid>.jsonl` | Append-only JSONL | Cây trong 1 file (`uuid` / `parentUuid`) | `claude --resume <id>` |
-| **Codex CLI** | `codex` | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` *(+ `.jsonl.zst` >7 ngày, sqlite index)* | JSONL (Responses API) | Mạch thẳng / Fork tách file mới | `codex resume <id>` |
-| **OpenCode** | `opencode` | `~/.local/share/opencode/opencode.db` *(bản cũ: `storage/` JSON)* | SQLite (`session` → `message` → `part`) | Mạch thẳng / Fork tạo row mới, Undo đánh dấu `revert` | `opencode -s <id>` |
-| **Command Code** | `cmd` / `cmdc` | `~/.commandcode/projects/<project-slug>/<id>.jsonl` *(+ `<id>.meta.json`)* | Append-only JSONL + sidecar JSON | Cây trong 1 file (`id` / `parentId`) | `cmd --session <path\|id>` |
+| **Claude Code** | `claude` | `~/.claude/projects/<encoded-cwd>/<uuid>.jsonl` | Append-only JSONL | Tree in a single file (`uuid` / `parentUuid`) | `claude --resume <id>` |
+| **Codex CLI** | `codex` | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` *(+ `.jsonl.zst` after 7 days, SQLite index)* | JSONL (Responses API) | Linear / Fork splits into a new file | `codex resume <id>` |
+| **OpenCode** | `opencode` | `~/.local/share/opencode/opencode.db` *(older releases: `storage/` JSON)* | SQLite (`session` → `message` → `part`) | Linear / Fork creates a new row, Undo sets a `revert` marker | `opencode -s <id>` |
+| **Command Code** | `cmd` / `cmdc` | `~/.commandcode/projects/<project-slug>/<id>.jsonl` *(+ `<id>.meta.json`)* | Append-only JSONL + JSON sidecar | Tree in a single file (`id` / `parentId`) | `cmd --session <path\|id>` |
 
-### Ngoài phạm vi v1 (có thể mở rộng v2+)
-- **Không đưa vào v1:** Antigravity (`agy`), Gemini CLI, Cursor IDE / Windsurf (lưu state nội bộ dạng protobuf/SQLite đóng dễ drift hoặc bị lock khi IDE mở), Amp (lưu thread chủ yếu trên cloud).
-- **Ứng viên mở rộng v2:** GitHub Copilot CLI, Pi (`pi-coding-agent`), Cline CLI, Gemini CLI, Qwen Code, Kimi Code CLI, Goose.
+### Out of v1 scope (possible v2+ extensions)
+- **Not in v1:** Antigravity (`agy`), Gemini CLI, Cursor IDE / Windsurf (internal state in closed protobuf/SQLite that drifts easily or is locked while the IDE is open), Amp (threads stored mostly in the cloud).
+- **v2 candidates:** GitHub Copilot CLI, Pi (`pi-coding-agent`), Cline CLI, Gemini CLI, Qwen Code, Kimi Code CLI, Goose.
 
 ---
 
-## 2. Kiến trúc tổng thể: Hub-and-Spoke qua Canonical IR
+## 2. Overall Architecture: Hub-and-Spoke via Canonical IR
 
-Thay vì viết $4 \times 3 = 12$ bộ chuyển đổi trực tiếp giữa từng cặp agent, X-Code dùng kiến trúc **Hub-and-Spoke** thông qua một biểu diễn trung gian chuẩn hóa (**Canonical IR — `Transcript<Common>`**). Chỉ cần **4 Readers + 4 Writers + 1 tầng Sanitizer dùng chung**.
+Instead of writing $4 \times 3 = 12$ direct converters between every pair of agents, X-Code uses a **Hub-and-Spoke** architecture built around a normalized intermediate representation (**Canonical IR — `Transcript<Common>`**). It only needs **4 Readers + 4 Writers + 1 shared Sanitizer layer**.
 
 ```mermaid
 flowchart LR
@@ -36,50 +36,50 @@ flowchart LR
     T --> EXEC["exec &lt;target&gt; --resume &lt;new-id&gt;"]
 ```
 
-### 2.1. Mô hình Trait cốt lõi (`crates/x-code-core/src/traits.rs`)
+### 2.1. Core Trait Model (`crates/x-code-core/src/traits.rs`)
 
-Tách bạch hoàn toàn giữa định dạng native, ngữ nghĩa chuyển đổi và tầng I/O ổ đĩa:
+Native format, conversion semantics, and disk I/O are fully separated:
 
-1. **`Harness`**: Marker type gắn với kiểu `Body` nguyên bản của từng agent (`Transcript<H>`), trong đó `Common` có `Body = Vec<Message>`.
-2. **`TextParser` & `TextSerializer`**: Parse và render chuỗi text thuần túy (`from_text` / `to_text`), không phụ thuộc filesystem hay SQLite — giúp unit test độc lập và dễ kiểm chứng round-trip.
-3. **`ToCommon` & `FromCommon`**: Chuyển đổi hai chiều `Transcript<Self> <-> Transcript<Common>`. Mọi thao tác dịch chéo đều đi qua `convert::<A, B>(transcript, policy)`.
-4. **`SessionReader` & `SessionWriter`**: Tầng I/O thực tế làm việc với thư mục/DB của từng agent:
-   - `discover()`: Quét nhanh metadata các session (không parse toàn bộ nội dung tin nhắn).
-   - `load(ref)` / `load_common(ref)`: Đọc đầy đủ thành `Transcript<H>` hoặc `Transcript<Common>`.
-   - `save(transcript)` / `save_common(common)`: Ghi session mới theo đúng cấu trúc đĩa và trả về `Saved { id, reference }`.
+1. **`Harness`**: Marker type bound to each agent's native `Body` type (`Transcript<H>`); for `Common`, `Body = Vec<Message>`.
+2. **`TextParser` & `TextSerializer`**: Parse and render plain text (`from_text` / `to_text`) with no dependency on the filesystem or SQLite — enabling isolated unit tests and easy round-trip verification.
+3. **`ToCommon` & `FromCommon`**: Bidirectional conversion `Transcript<Self> <-> Transcript<Common>`. Every cross-agent translation goes through `convert::<A, B>(transcript, policy)`.
+4. **`SessionReader` & `SessionWriter`**: The actual I/O layer working against each agent's directory/DB:
+   - `discover()`: Fast metadata scan of sessions (without parsing full message content).
+   - `load(ref)` / `load_common(ref)`: Full read into `Transcript<H>` or `Transcript<Common>`.
+   - `save(transcript)` / `save_common(common)`: Write a new session using the exact on-disk layout and return `Saved { id, reference }`.
 
 ---
 
 ## 3. Canonical IR (`Transcript<Common>`) & Sanitizer
 
-> Xem đặc tả chi tiết đầy đủ tại [CANONICAL_IR.md](./CANONICAL_IR.md) và cấu trúc từng agent tại [docs/formats/](./README.md#định-dạng-session-native-theo-từng-agent).
+> See the complete specification in [CANONICAL_IR.md](./CANONICAL_IR.md) and per-agent layouts in [docs/formats/](./README.md#native-session-formats-by-agent).
 
-### 3.1. Mô hình dữ liệu chuẩn hóa (`crates/x-code-core/src/ir.rs`)
+### 3.1. Normalized Data Model (`crates/x-code-core/src/ir.rs`)
 
-Mọi lịch sử hội thoại từ 4 agent được chuẩn hóa về quy ước thống nhất (theo cấu trúc block kiểu Anthropic):
+All conversation history from the 4 agents is normalized into a single convention (following the Anthropic-style block structure):
 
 - **`Meta`**: `id`, `source_harness`, `timestamp`, `cwd`, `git_branch`, `title`, `model`, `cli_version`.
-- **`Body`**: Danh sách phẳng `Vec<Message>` theo trình tự thời gian.
+- **`Body`**: Flat `Vec<Message>` in chronological order.
 - **`Message`**: `role` (`User` | `Assistant`), `content: Vec<Block>`, `timestamp`, `model`, `stop_reason`.
-  - `ToolResult` luôn nằm trên turn `Role::User`.
-- **`Block`** (5 variant):
+  - `ToolResult` always sits on a `Role::User` turn.
+- **`Block`** (5 variants):
   - `Text { text }`
   - `Thinking { text }`
   - `ToolUse { id, tool }` (`Tool`: `Write`, `Edit`, `MultiEdit`, `Patch`, `Bash`, `Read`, `Other`)
   - `ToolResult { tool_use_id, content, is_error }`
   - `Image { media_type, data }`
 
-### 3.2. Triết lý Clean Handoff & Chuẩn hóa Tool Calls (`Tool` Enum)
+### 3.2. Clean Handoff Philosophy & Tool Call Normalization (`Tool` Enum)
 
-X-Code theo triết lý **bàn giao công việc như giữa 2 lập trình viên**: agent đích chỉ cần biết **người dùng đã prompt gì, agent cũ trả lời gì, và đã thực hiện những chỉnh sửa/lệnh cốt lõi nào** — không mang theo suy nghĩ nội bộ (`thinking`) hay công cụ đặc thù (`MCP`, subagent, skill riêng) của agent cũ để tránh nhiễu context, lỗi API 400 và ảo giác gọi tool không tồn tại.
+X-Code follows a **hand-over-work-like-two-developers** philosophy: the target agent only needs to know **what the user prompted, what the previous agent answered, and which core edits/commands were performed** — it does not carry over the previous agent's internal reasoning (`thinking`) or agent-specific tools (`MCP`, subagents, custom skills), avoiding context noise, API 400 errors, and hallucinated calls to tools that don't exist.
 
-| Thành phần | Chính sách mặc định (`HandoffPolicy`) | Ghi chú |
+| Component | Default Policy (`HandoffPolicy`) | Notes |
 | :--- | :--- | :--- |
-| **User Prompts** | **Giữ nguyên** | Yêu cầu & phản hồi của người dùng. |
-| **Assistant Responses** | **Giữ nguyên** | Phân tích, kết luận, giải thích của agent cũ. |
-| **Core Edits & Execution** (`Write`, `Edit`, `MultiEdit`, `Bash`, `Read`) | **Map sang native tool đích** | Giữ lịch sử sửa file & chạy lệnh cốt lõi. |
-| **Thinking / Reasoning** | **Bỏ hoàn toàn** | Tránh lỗi signature & tiết kiệm token context. |
-| **MCP / Custom / Subagent Tools (`Tool::Other`)** | **Bỏ cả cặp `(ToolUse, ToolResult)`** | Kết quả quan trọng vốn đã nằm trong text reply của assistant. |
+| **User Prompts** | **Keep as is** | User requests & feedback. |
+| **Assistant Responses** | **Keep as is** | The previous agent's analysis, conclusions, and explanations. |
+| **Core Edits & Execution** (`Write`, `Edit`, `MultiEdit`, `Bash`, `Read`) | **Map to target-native tools** | Preserves file-edit & core command history. |
+| **Thinking / Reasoning** | **Drop entirely** | Avoids signature errors & saves context tokens. |
+| **MCP / Custom / Subagent Tools (`Tool::Other`)** | **Drop the whole `(ToolUse, ToolResult)` pair** | Important results already appear in the assistant's text reply. |
 
 | Canonical Core Tool | Claude Code | Codex CLI | OpenCode | Command Code |
 | :--- | :--- | :--- | :--- | :--- |
@@ -87,77 +87,77 @@ X-Code theo triết lý **bàn giao công việc như giữa 2 lập trình viê
 | `Edit` / `MultiEdit` | `Edit` / `MultiEdit` | `apply_patch` (Update File) | `edit` | `edit` / `Edit` |
 | `Bash` | `Bash` | `exec_command` / `shell` / `shell_command` | `bash` | `bash` / `shell` / `Bash` |
 | `Read` | `Read` | `read_file` | `read` | `read` / `Read` |
-| `Other { name, input }` | MCP / tool khác *(lọc bỏ ở Clean Handoff)* | MCP / tool khác *(lọc bỏ)* | MCP / tool khác *(lọc bỏ)* | MCP / tool khác *(lọc bỏ)* |
+| `Other { name, input }` | MCP / other tools *(dropped in Clean Handoff)* | MCP / other tools *(dropped)* | MCP / other tools *(dropped)* | MCP / other tools *(dropped)* |
 
-### 3.3. Tầng `handoff.rs` (Clean Handoff Sanitizer)
+### 3.3. The `handoff.rs` Layer (Clean Handoff Sanitizer)
 
-Mọi phiên sau khi parse về `Transcript<Common>` đều đi qua `handoff::apply()` trước khi xuất sang agent đích:
+Every session, once parsed into `Transcript<Common>`, goes through `handoff::apply()` before being written to the target agent:
 
-1. **Tuyến tính hóa nhánh hội thoại (`tree.rs`):**
-   - **Claude Code & Command Code:** Dựng cây `uuid`/`parentUuid` (hoặc `id`/`parentId`), chọn **leaf mới nhất** rồi lần ngược về gốc để loại bỏ các nhánh đã bị `/rewind`.
-   - **OpenCode:** Bỏ qua các message nằm sau mốc `revert`.
-   - **Codex CLI:** Tự động giải nén các file rollout cũ (`.jsonl.zst`) bằng `zstd`.
-2. **Lọc sạch Thinking & MCP/Custom Tools:**
-   - Bỏ toàn bộ `Block::Thinking`.
-   - Bỏ toàn bộ cặp `(ToolUse, ToolResult)` thuộc `Tool::Other` (MCP, subagent, tool đặc thù).
-   - Giữ nguyên cặp Core Tools (`Write`, `Edit`, `MultiEdit`, `Bash`, `Read`).
-3. **Vá cặp Tool Call & Dọn Turn rỗng:**
-   - Phát hiện `ToolUse` bị mồ côi (do `Ctrl+C` giữa chừng thiếu `ToolResult`) và chèn `ToolResult { is_error: true, content: "[interrupted]" }`; loại bỏ `ToolResult` mồ côi không có `ToolUse` đi kèm.
-   - Xóa turn rỗng sau khi lọc và gộp các turn liền kề cùng `Role` để đảm bảo luôn xen kẽ `User -> Assistant` hợp lệ.
-4. **Bất biến & Truy vết (Non-destructive):**
-   - Luôn sinh **session ID mới tinh** ở agent đích; **tuyệt đối không sửa đè** file/DB session gốc của agent nguồn.
-   - Tính đúng metadata gắn project của đích (`<encoded-cwd>` của Claude/Command Code, `directory` của OpenCode, `cwd` trong `session_meta` của Codex).
+1. **Linearize conversation branches (`tree.rs`):**
+   - **Claude Code & Command Code:** Build the `uuid`/`parentUuid` (or `id`/`parentId`) tree, pick the **newest leaf**, then walk back to the root to drop branches abandoned via `/rewind`.
+   - **OpenCode:** Skip messages after the `revert` marker.
+   - **Codex CLI:** Transparently decompress old rollout files (`.jsonl.zst`) with `zstd`.
+2. **Strip Thinking & MCP/Custom Tools:**
+   - Drop every `Block::Thinking`.
+   - Drop every `(ToolUse, ToolResult)` pair belonging to `Tool::Other` (MCP, subagents, agent-specific tools).
+   - Keep Core Tool pairs (`Write`, `Edit`, `MultiEdit`, `Bash`, `Read`) intact.
+3. **Repair Tool Call pairs & remove empty turns:**
+   - Detect orphaned `ToolUse` blocks (e.g. interrupted with `Ctrl+C` before a `ToolResult`) and insert `ToolResult { is_error: true, content: "[interrupted]" }`; drop orphaned `ToolResult` blocks with no matching `ToolUse`.
+   - Remove turns left empty after filtering and merge adjacent turns with the same `Role` so the conversation always alternates `User -> Assistant` validly.
+4. **Immutability & traceability (non-destructive):**
+   - Always mint a **brand-new session ID** in the target agent; **never overwrite** the source agent's original session file/DB.
+   - Compute the target's project-binding metadata correctly (`<encoded-cwd>` for Claude/Command Code, `directory` for OpenCode, `cwd` in Codex's `session_meta`).
 
 ---
 
-## 4. Trải nghiệm người dùng (Dual UX + PTY Hot-Switch)
+## 4. User Experience (Dual UX + PTY Hot-Switch)
 
-Do một coding agent đang mở thường giữ lịch sử hội thoại trên RAM và **không thể tự hot-reload** file session mới từ ổ đĩa giữa phiên, X-Code thiết kế trải nghiệm kép kết hợp **PTY Supervisor**:
+Because a running coding agent usually keeps conversation history in memory and **cannot hot-reload** a new session file from disk mid-session, X-Code provides a dual experience combined with a **PTY Supervisor**:
 
-### 4.1. Ngoài Terminal — CLI, Unified Dashboard TUI & PTY Hot-Switch (`x-code` / `xc`)
-Trải nghiệm 1 bước mượt nhất để khởi chạy mới hoặc nhảy trực tiếp giữa các agent:
+### 4.1. In the Terminal — CLI, Unified Dashboard TUI & PTY Hot-Switch (`x-code` / `xc`)
+The smoothest one-step experience to start fresh or jump directly between agents:
 
 ```bash
-x-code                                   # Mở Agent Launcher (xếp dọc 1-4) + Sessions Hub (`s`/`Tab`)
-xc                                       # Alias ngắn gọn của `x-code`
-xc --all                                 # Bao gồm session toàn máy của cả 4 agent
-xc agents                                # Kiểm tra agent đã cài, version, đường dẫn, số session
-xc run claude                            # Khởi chạy nhanh agent trong PTY wrapper (có hot-switch Ctrl+])
-xc list [--from <agent>]                 # In danh sách session dạng bảng / JSON
-xc continue <id> --to <agent>            # Mở native (nếu cùng agent) hoặc Clean Handoff sang agent đích
-xc convert <id> --to <agent>             # Chỉ dịch & ghi file đích, in ra lệnh resume (không mở)
-xc install                               # Tự động cài slash-command /superresume vào cả 4 agent
+x-code                                   # Open the Agent Launcher (vertical 1-4) + Sessions Hub (`s`/`Tab`)
+xc                                       # Short alias for `x-code`
+xc --all                                 # Include machine-wide sessions from all 4 agents
+xc agents                                # Check installed agents, versions, paths, session counts
+xc run claude                            # Quick-launch an agent inside the PTY wrapper (hot-switch with Ctrl+])
+xc list [--from <agent>]                 # Print the session list as a table / JSON
+xc continue <id> --to <agent>            # Open natively (same agent) or via Clean Handoff into the target agent
+xc convert <id> --to <agent>             # Only translate & write the target file, print the resume command (no launch)
+xc install                               # Automatically install the /superresume slash command into all 4 agents
 ```
 
-Khi mở session trên **cùng agent nguồn**, `open_in()` dùng `native_resume_session()` để resume trực tiếp (**không nhân đôi file**). Mọi agent chạy qua `xc` / `xc run` đều nằm trong PTY supervisor, cho phép bấm **`Ctrl+]`** bất cứ lúc nào để mở lại Dashboard và quay về hoặc chuyển nóng sang agent/session khác.
+When opening a session in the **same agent it came from**, `open_in()` uses `native_resume_session()` to resume directly (**no file duplication**). Every agent started via `xc` / `xc run` runs inside the PTY supervisor, so you can press **`Ctrl+]`** at any time to reopen the Dashboard and return to, or hot-switch to, another agent/session.
 
-### 4.2. Trong Coding Agent — Slash Command `/superresume`
-Chạy `x-code install` sẽ tự động sinh các thin wrapper gọi về binary `x-code` tại thư mục cấu hình của từng agent:
+### 4.2. Inside a Coding Agent — the `/superresume` Slash Command
+Running `x-code install` generates thin wrappers that call back into the `x-code` binary in each agent's config directory:
 
-| Agent | Vị trí cài đặt `/superresume` |
+| Agent | `/superresume` install location |
 | :--- | :--- |
 | **Claude Code** | `~/.claude/skills/superresume/SKILL.md` |
 | **Codex CLI** | `~/.codex/skills/superresume/SKILL.md` |
 | **OpenCode** | `~/.config/opencode/commands/superresume.md` |
 | **Command Code** | `~/.commandcode/skills/superresume/SKILL.md` |
 
-Hành vi của `/superresume` khi gõ bên trong một phiên chat đang mở:
-- `/superresume to <agent>`: Dịch phiên hiện tại sang session native mới của `<agent>` và trả về lệnh resume sẵn để người dùng mở ở terminal.
-- `/superresume pull <id|latest>`: Gọi `x-code export` trích xuất lịch sử đã chuẩn hóa từ một session của agent khác để nạp ngay vào ngữ cảnh phiên hiện tại mà không cần khởi động lại.
+Behavior of `/superresume` when typed inside an open chat session:
+- `/superresume to <agent>`: Translate the current session into a new native session of `<agent>` and return a ready-made resume command for the user to open in a terminal.
+- `/superresume pull <id|latest>`: Call `x-code export` to extract normalized history from another agent's session and load it straight into the current session's context without restarting.
 
 ---
 
-## 5. Cấu trúc Rust Workspace (Chốt Standalone)
+## 5. Rust Workspace Layout (Standalone)
 
 ```text
 X-Code/
 ├── Cargo.toml                  # Workspace manifest (strict clippy, forbid unsafe)
 ├── docs/
-│   ├── README.md               # Mục lục điều hướng tài liệu
-│   ├── DESIGN.md               # Tài liệu kiến trúc tổng thể (file này)
-│   ├── CANONICAL_IR.md         # Đặc tả Canonical IR, HandoffPolicy & bảng mapping 4 agent
-│   ├── IMPLEMENTATION_PLAN.md  # Lộ trình triển khai
-│   └── formats/                # Cấu trúc session native của từng agent
+│   ├── README.md               # Documentation index
+│   ├── DESIGN.md               # Overall architecture document (this file)
+│   ├── CANONICAL_IR.md         # Canonical IR spec, HandoffPolicy & 4-agent mapping table
+│   ├── IMPLEMENTATION_PLAN.md  # Implementation roadmap
+│   └── formats/                # Native session layout of each agent
 │       ├── claude-code.md
 │       ├── codex.md
 │       ├── command-code.md
@@ -169,7 +169,7 @@ X-Code/
 │   │       ├── error.rs
 │   │       ├── ir.rs           # Meta, Message, Block, Tool
 │   │       ├── traits.rs       # Harness, TextParser, TextSerializer, SessionReader, SessionWriter, convert()
-│   │       ├── handoff.rs      # Clean Handoff Policy (bỏ thinking/MCP, giữ core edits)
+│   │       ├── handoff.rs      # Clean Handoff Policy (drop thinking/MCP, keep core edits)
 │   │       ├── tree.rs         # Shared parentId DAG linearizer
 │   │       ├── local.rs        # Multi-agent discovery, zero-duplication open_in & resume commands
 │   │       └── harness/
@@ -189,13 +189,13 @@ X-Code/
 │           ├── tui.rs          # Vertical Agent Launcher + Sessions Hub
 │           ├── exec.rs         # Direct native launcher (--direct)
 │           └── installer.rs    # Embedded /superresume plugin installer
-└── plugins/                    # Template /superresume cho 4 agent (nhúng bằng include_str!)
+└── plugins/                    # /superresume templates for the 4 agents (embedded with include_str!)
 ```
 
 ---
 
-## 6. Quyết định kiến trúc đã chốt
+## 6. Settled Architecture Decisions
 
-1. **Standalone `x-code-core`:** Tự viết mới hoàn toàn cho 4 agent (**Claude Code, Codex CLI, OpenCode, Command Code**) để kiểm soát 100% IR, `HandoffPolicy`, và giữ dependency tối giản.
-2. **Clean Handoff mặc định & Zero-duplication same-agent:** Giữ User prompts, Assistant replies, và Core Edits/Execution (`Write`, `Edit`, `MultiEdit`, `Bash`, `Read`); loại bỏ hoàn toàn `Thinking` và `MCP/Custom/Subagent` tools; không convert thừa khi mở lại trên chính agent nguồn.
-3. **Không chạy daemon ngầm:** Hai binary `x-code` & `xc` + thin `.md` wrappers cho `/superresume` cài qua `x-code install`, hot-switch trực tiếp bằng PTY supervisor.
+1. **Standalone `x-code-core`:** Written from scratch for the 4 agents (**Claude Code, Codex CLI, OpenCode, Command Code**) to keep 100% control over the IR and `HandoffPolicy`, and to keep dependencies minimal.
+2. **Clean Handoff by default & zero-duplication for the same agent:** Keep user prompts, assistant replies, and Core Edits/Execution (`Write`, `Edit`, `MultiEdit`, `Bash`, `Read`); drop `Thinking` and `MCP/Custom/Subagent` tools entirely; never convert needlessly when reopening a session in its source agent.
+3. **No background daemon:** Two binaries `x-code` & `xc` + thin `.md` wrappers for `/superresume` installed via `x-code install`, with hot-switching handled directly by the PTY supervisor.

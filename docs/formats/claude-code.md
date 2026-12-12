@@ -1,44 +1,44 @@
-# Định dạng Session — Claude Code
+# Session Format — Claude Code
 
-> Đối chiếu từ `crates/x-code-core/src/harness/claude_code.rs` và `crates/x-code-core/tests/parsers.rs`.
-> Phiên bản hỗ trợ: `>= 2.1.0` (verified: `2.1.335`).
-
----
-
-## 1. Vị trí lưu trữ & Phát hiện (Discovery)
-
-- **Thư mục gốc**: `~/.claude/projects/<encoded-cwd>/<uuid>.jsonl` (có thể override bằng biến môi trường `$CLAUDE_CONFIG_DIR/projects`).
-- **Lệnh resume gốc**: `claude --resume <id>`
-- **Quy tắc quét (`ClaudeStore::discover`)**:
-  - Quét các file `.jsonl` dưới thư mục project.
-  - Bỏ qua các thư mục phụ `subagents/` và `tool-results/`.
+> Cross-checked against `crates/x-code-core/src/harness/claude_code.rs` and `crates/x-code-core/tests/parsers.rs`.
+> Supported versions: `>= 2.1.0` (verified: `2.1.346`).
 
 ---
 
-## 2. Cấu trúc JSONL & Các loại Record
+## 1. Storage Location & Discovery
 
-Mỗi dòng trong file là một JSON object (`ClaudeRecord`). Các record hội thoại liên kết với nhau thành cây DAG thông qua `uuid` và `parentUuid` (khi người dùng `/rewind`, Claude Code append nhánh mới trỏ `parentUuid` về một node cũ).
+- **Root directory**: `~/.claude/projects/<encoded-cwd>/<uuid>.jsonl` (overridable via the `$CLAUDE_CONFIG_DIR/projects` environment variable).
+- **Native resume command**: `claude --resume <id>`
+- **Scan rules (`ClaudeStore::discover`)**:
+  - Scan `.jsonl` files under each project directory.
+  - Skip the `subagents/` and `tool-results/` subdirectories.
 
-### 2.1. Record Metadata / Header
-- **`summary`**: `{"type": "summary", "summary": "<title>", "leafUuid": "<uuid>"}` — đặt ở dòng đầu khi X-Code xuất session mới để `claude --resume` hiển thị đúng tiêu đề và xác định nhánh active.
-- **`custom-title` / `ai-title` / `agent-name`**: Tiêu đề tùy chỉnh (`customTitle`), tiêu đề AI tự sinh (`aiTitle`/`title`), hoặc tên agent (`agentName`).
-- **`system` (`subtype: "compact_boundary"`, ...)**: Các record hệ thống đánh dấu ranh giới nén ngữ cảnh (`/compact`) hoặc thông tin hook/turn (`turn_duration`, `stop_hook_summary`, `away_summary`).
+---
 
-### 2.2. Record Hội thoại (`type`: `"user"` | `"assistant"`)
+## 2. JSONL Structure & Record Types
 
-| Trường | Mô tả |
+Each line of the file is a JSON object (`ClaudeRecord`). Conversation records are linked into a DAG via `uuid` and `parentUuid` (when the user runs `/rewind`, Claude Code appends a new branch whose `parentUuid` points back to an older node).
+
+### 2.1. Metadata / Header Records
+- **`summary`**: `{"type": "summary", "summary": "<title>", "leafUuid": "<uuid>"}` — placed on the first line when X-Code exports a new session, so `claude --resume` shows the right title and identifies the active branch.
+- **`custom-title` / `ai-title` / `agent-name`**: Custom title (`customTitle`), AI-generated title (`aiTitle`/`title`), or agent name (`agentName`).
+- **`system` (`subtype: "compact_boundary"`, ...)**: System records marking context-compaction boundaries (`/compact`) or hook/turn information (`turn_duration`, `stop_hook_summary`, `away_summary`).
+
+### 2.2. Conversation Records (`type`: `"user"` | `"assistant"`)
+
+| Field | Description |
 | :--- | :--- |
-| `type` | `"user"` hoặc `"assistant"` |
-| `uuid` | ID của record |
-| `parentUuid` | ID của record cha (`null` ở root) |
+| `type` | `"user"` or `"assistant"` |
+| `uuid` | Record ID |
+| `parentUuid` | Parent record ID (`null` at the root) |
 | `sessionId` | Session ID |
 | `timestamp` | ISO-8601 timestamp |
-| `cwd`, `gitBranch`, `version` | Metadata môi trường làm việc |
-| `isCompactSummary`, `isSidechain`, `isMeta`, `isVisibleInTranscriptOnly` | Các cờ boolean đánh dấu bản tóm tắt nén, nhánh phụ, message hệ thống tự inject (`isMeta`), hoặc chỉ hiển thị trong transcript; record có bất kỳ cờ nào trong 4 cờ này `true` sẽ bị bỏ qua khi lấy hội thoại và `title` |
-| `message` | Payload chứa `role`, `model` (assistant), `stop_reason` (assistant), và `content` |
+| `cwd`, `gitBranch`, `version` | Working environment metadata |
+| `isCompactSummary`, `isSidechain`, `isMeta`, `isVisibleInTranscriptOnly` | Boolean flags marking a compaction summary, a side branch, a system-injected message (`isMeta`), or a transcript-only record; records with any of these 4 flags set to `true` are skipped when extracting the conversation and `title` |
+| `message` | Payload containing `role`, `model` (assistant), `stop_reason` (assistant), and `content` |
 
-### 2.3. Các dạng Block trong `message.content`
-`message.content` có thể là `String` (với user prompt đơn giản) hoặc mảng các block:
+### 2.3. Block Shapes in `message.content`
+`message.content` is either a `String` (for simple user prompts) or an array of blocks:
 - `{"type": "text", "text": "..."}`
 - `{"type": "thinking", "thinking": "...", "signature": "..."}`
 - `{"type": "tool_use", "id": "...", "name": "Write|Edit|MultiEdit|ApplyPatch|Bash|Read|...", "input": {...}}`
@@ -47,7 +47,7 @@ Mỗi dòng trong file là một JSON object (`ClaudeRecord`). Các record hội
 
 ---
 
-## 3. Ví dụ JSONL
+## 3. JSONL Example
 
 ```jsonl
 {"type":"summary","summary":"Fix Auth Middleware","leafUuid":"u5"}
@@ -59,14 +59,14 @@ Mỗi dòng trong file là một JSON object (`ClaudeRecord`). Các record hội
 
 ---
 
-## 4. Quy tắc chuyển đổi (`ToCommon` & `FromCommon`)
+## 4. Conversion Rules (`ToCommon` & `FromCommon`)
 
 - **`ToCommon`**:
-  - Lọc bỏ record có `isCompactSummary == true`, `isSidechain == true`, `isMeta == true`, hoặc `isVisibleInTranscriptOnly == true` (nhưng vẫn giữ nguyên các node này trong đồ thị `tree::active_branch_indices` để không làm đứt chuỗi `parentUuid`).
-  - Gọi `tree::active_branch_indices` để chọn conversational leaf có timestamp mới nhất và lần ngược `parentUuid` về gốc, loại bỏ các nhánh đã bị `/rewind`. *(Lưu ý: `system` `compact_boundary` hiện được bỏ qua như node phi hội thoại nên chuỗi vẫn nối xuyên qua về gốc.)*
+  - Filter out records with `isCompactSummary == true`, `isSidechain == true`, `isMeta == true`, or `isVisibleInTranscriptOnly == true` (but keep these nodes in the `tree::active_branch_indices` graph so the `parentUuid` chain is not broken).
+  - Call `tree::active_branch_indices` to pick the conversational leaf with the newest timestamp and walk `parentUuid` back to the root, dropping branches abandoned via `/rewind`. *(Note: `system` `compact_boundary` records are currently skipped as non-conversational nodes, so the chain still connects through to the root.)*
 - **`FromCommon`**:
-  - Nếu `meta.id` không phải UUID hợp lệ thì sinh `Uuid::new_v4()`.
-  - Sinh `uuid` xác định cho từng turn bằng `det_uuid(&session_id, "claude-turn", idx)`.
-  - Chuẩn hóa `tool_use.id` qua `sanitize_tool_id` (chỉ giữ ký tự ASCII alphanumeric, `_`, `-`; nếu rỗng sinh `toolu_<hex>`).
-  - Khi chuyển chéo từ agent khác (`!same_harness`), xóa `model` và `cli_version` về `None`.
-  - Nếu có `meta.title`, chèn thêm record `{"type": "summary", ...}` ở đầu file trỏ `leafUuid` tới turn cuối cùng.
+  - If `meta.id` is not a valid UUID, generate `Uuid::new_v4()`.
+  - Generate a deterministic `uuid` for each turn with `det_uuid(&session_id, "claude-turn", idx)`.
+  - Normalize `tool_use.id` via `sanitize_tool_id` (keep only ASCII alphanumerics, `_`, `-`; generate `toolu_<hex>` if empty).
+  - When converting from another agent (`!same_harness`), reset `model` and `cli_version` to `None`.
+  - If `meta.title` is set, prepend a `{"type": "summary", ...}` record whose `leafUuid` points to the last turn.

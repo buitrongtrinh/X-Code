@@ -1,24 +1,24 @@
-# Định dạng Session — Codex CLI
+# Session Format — Codex CLI
 
-> Đối chiếu từ `crates/x-code-core/src/harness/codex.rs` và `crates/x-code-core/tests/parsers.rs`.
-> Phiên bản hỗ trợ: `>= 0.149.0` (verified: `0.173.0`).
-
----
-
-## 1. Vị trí lưu trữ & Phát hiện (Discovery)
-
-- **Thư mục rollout**: `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` (mặc định `~/.codex/sessions/...`).
-- **Rollout cũ & Archived**: File cũ hơn 7 ngày được nén thành `.jsonl.zst` (X-Code tự giải nén qua `zstd` khi đọc), đồng thời quét thêm `$CODEX_HOME/archived_sessions/`.
-- **Index tiêu đề & SQLite state**:
-  - `$CODEX_HOME/session_index.jsonl` lưu tiêu đề của các session.
-  - `$CODEX_HOME/state_5.sqlite` (bảng `threads`) lưu index metadata (`id`, `rollout_path`, `cwd`, `title`, `history_mode`, `sandbox_policy`, `model_provider`, ...).
-- **Lệnh resume gốc**: `codex resume <id>`
+> Cross-checked against `crates/x-code-core/src/harness/codex.rs` and `crates/x-code-core/tests/parsers.rs`.
+> Supported versions: `>= 0.149.0` (verified: `0.177.3`).
 
 ---
 
-## 2. Cấu trúc JSONL (`RolloutLine`)
+## 1. Storage Location & Discovery
 
-Codex CLI lưu session theo mạch thẳng (không phải cây DAG). Mỗi dòng là một `RolloutLine`:
+- **Rollout directory**: `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` (defaults to `~/.codex/sessions/...`).
+- **Old & archived rollouts**: Files older than 7 days are compressed to `.jsonl.zst` (X-Code decompresses them with `zstd` on read); `$CODEX_HOME/archived_sessions/` is scanned as well.
+- **Title index & SQLite state**:
+  - `$CODEX_HOME/session_index.jsonl` stores session titles.
+  - `$CODEX_HOME/state_5.sqlite` (table `threads`) stores the metadata index (`id`, `rollout_path`, `cwd`, `title`, `history_mode`, `sandbox_policy`, `model_provider`, ...).
+- **Native resume command**: `codex resume <id>`
+
+---
+
+## 2. JSONL Structure (`RolloutLine`)
+
+Codex CLI stores sessions linearly (not as a DAG). Each line is a `RolloutLine`:
 
 ```json
 {
@@ -28,27 +28,27 @@ Codex CLI lưu session theo mạch thẳng (không phải cây DAG). Mỗi dòng
 }
 ```
 
-### 2.1. Các `item_type` chính
+### 2.1. Main `item_type`s
 
 1. **`session_meta`**:
-   - Chứa `id`, `timestamp`, `cwd`, `originator` (`"codex_cli_rs"`), `cli_version`, `source` (`"cli"`), `model_provider` (`"openai"`), `base_instructions: null`, và `git: { "branch": "..." }`.
+   - Contains `id`, `timestamp`, `cwd`, `originator` (`"codex_cli_rs"`), `cli_version`, `source` (`"cli"`), `model_provider` (`"openai"`), `base_instructions: null`, and `git: { "branch": "..." }`.
 2. **`turn_context`**:
-   - Chứa `turn_id` và `model`, dùng để cập nhật model hiện hành cho các turn `Assistant` phía sau.
-3. **`response_item`** (phân loại theo `payload.type`):
-   - `"message"`: `role` (`user` | `assistant`), `content` gồm `{"type": "input_text", "text": "..."}`, `{"type": "output_text", "text": "..."}`, hoặc `{"type": "input_image", "image_url": "data:<mime>;base64,<data>"}`.
-   - `"reasoning"`: `{"type": "reasoning", "summary": [{"type": "summary_text", "text": "..."}], "encrypted_content": null}` → map sang `Block::Thinking`.
+   - Contains `turn_id` and `model`, used to update the current model for subsequent `Assistant` turns.
+3. **`response_item`** (classified by `payload.type`):
+   - `"message"`: `role` (`user` | `assistant`), with `content` made of `{"type": "input_text", "text": "..."}`, `{"type": "output_text", "text": "..."}`, or `{"type": "input_image", "image_url": "data:<mime>;base64,<data>"}`.
+   - `"reasoning"`: `{"type": "reasoning", "summary": [{"type": "summary_text", "text": "..."}], "encrypted_content": null}` → mapped to `Block::Thinking`.
    - `"function_call"`: `{"type": "function_call", "name": "...", "arguments": "<json-string>", "call_id": "..."}`.
    - `"function_call_output"`: `{"type": "function_call_output", "call_id": "...", "output": "..."}`.
    - `"custom_tool_call"`:
      - `name: "apply_patch"` (`input: "*** Begin Patch\n..."`, `call_id`).
-     - `name: "exec"` (JS code-mode trên Codex bản mới, `input` là đoạn script JavaScript gọi `tools.exec_command(...)`, `tools.apply_patch(...)`, `tools.write_stdin(...)`, hoặc MCP/web tool `tools.mcp__*`, `tools.web__run`, ...).
-   - `"custom_tool_call_output"`: `call_id` và `output` dạng JSON string `{"output": "...", "metadata": {"exit_code": 0, "duration_seconds": 0.0}}` **hoặc** mảng block `[{"type": "input_text", "text": "Script completed\n..."}, ...]` (báo lỗi khi bắt đầu bằng `"Script failed"` hoặc `"Error:"`).
+     - `name: "exec"` (JS code-mode in newer Codex releases; `input` is a JavaScript snippet calling `tools.exec_command(...)`, `tools.apply_patch(...)`, `tools.write_stdin(...)`, or MCP/web tools such as `tools.mcp__*`, `tools.web__run`, ...).
+   - `"custom_tool_call_output"`: `call_id` and `output`, either as a JSON string `{"output": "...", "metadata": {"exit_code": 0, "duration_seconds": 0.0}}` **or** as a block array `[{"type": "input_text", "text": "Script completed\n..."}, ...]` (treated as an error when it starts with `"Script failed"` or `"Error:"`).
 4. **`event_msg`**:
-   - Khi `payload.type == "exec_command_end"`, mang `call_id`, `aggregated_output` (hoặc `stdout`), và `exit_code`.
+   - When `payload.type == "exec_command_end"`, it carries `call_id`, `aggregated_output` (or `stdout`), and `exit_code`.
 
 ---
 
-## 3. Ví dụ JSONL
+## 3. JSONL Example
 
 ```jsonl
 {"timestamp":"2026-08-10T13:00:00.000Z","type":"session_meta","payload":{"id":"codex-uuid-1","timestamp":"2026-08-10T13:00:00.000Z","cwd":"/repo/app","cli_version":"0.149.0","git":{"branch":"feat/resume"}}}
@@ -63,19 +63,19 @@ Codex CLI lưu session theo mạch thẳng (không phải cây DAG). Mỗi dòng
 
 ---
 
-## 4. Quy tắc chuyển đổi (`ToCommon` & `FromCommon`)
+## 4. Conversion Rules (`ToCommon` & `FromCommon`)
 
 - **`ToCommon`**:
-  - Bỏ qua các user text chứa `<environment_context>...</environment_context>` hệ thống chèn sẵn.
-  - Chống trùng output lệnh shell: nếu một `call_id` có `event_msg` (`exec_command_end`), X-Code dùng kết quả đó và bỏ qua `function_call_output` trùng `call_id`.
-  - `custom_tool_call` với `name == "apply_patch"` được parse qua `parse_apply_patch` thành `Tool::Patch` / `Write` / `Edit`.
-  - `custom_tool_call` với `name == "exec"` được parse qua `parse_codex_exec_js`:
-    - Lời gọi đơn lẻ `tools.exec_command({...})` → chuẩn hóa thành `Tool::Bash` (hoặc core tool tương ứng).
-    - Lời gọi đơn lẻ `tools.apply_patch("...")` → parse qua `parse_apply_patch`.
-    - Script nhiều lệnh có chứa core tool (`exec_command`, `apply_patch`, `write_stdin`) → giữ lại dưới dạng `Tool::Bash` để không bị Clean Handoff xóa mất.
-    - Script chỉ gọi MCP/web/tool phụ (`tools.mcp__*`, `tools.web__run`, `tools.view_image`, ...) → trả về `Tool::Other` để Clean Handoff lọc bỏ.
+  - Skip system-injected user text containing `<environment_context>...</environment_context>`.
+  - De-duplicate shell command output: if a `call_id` has an `event_msg` (`exec_command_end`), X-Code uses that result and ignores the `function_call_output` with the same `call_id`.
+  - `custom_tool_call` with `name == "apply_patch"` is parsed via `parse_apply_patch` into `Tool::Patch` / `Write` / `Edit`.
+  - `custom_tool_call` with `name == "exec"` is parsed via `parse_codex_exec_js`:
+    - A single `tools.exec_command({...})` call → normalized into `Tool::Bash` (or the matching core tool).
+    - A single `tools.apply_patch("...")` call → parsed via `parse_apply_patch`.
+    - A multi-command script containing core tools (`exec_command`, `apply_patch`, `write_stdin`) → kept as `Tool::Bash` so Clean Handoff does not drop it.
+    - A script that only calls MCP/web/auxiliary tools (`tools.mcp__*`, `tools.web__run`, `tools.view_image`, ...) → returned as `Tool::Other` so Clean Handoff filters it out.
 - **`FromCommon` & `CodexStore::save`**:
-  - `Tool::Bash` → `function_call` với `name: "exec_command"` (`{"cmd": "...", "workdir": "..."}`).
-  - `Tool::Write` / `Edit` / `MultiEdit` / `Patch` → `custom_tool_call` với `name: "apply_patch"` (tự dựng patch `*** Begin Patch ... *** End Patch`) và kết quả tương ứng dùng `custom_tool_call_output`.
-  - `Tool::Read` / `Tool::Other` → `function_call` (tên tool được sanitize theo chuẩn OpenAI).
-  - Nếu `$CODEX_HOME/state_5.sqlite` đã tồn tại, `CodexStore::save` tự đồng bộ best-effort một dòng vào bảng `threads` với `history_mode = "legacy"` để Codex đọc trực tiếp từ file rollout JSONL.
+  - `Tool::Bash` → `function_call` with `name: "exec_command"` (`{"cmd": "...", "workdir": "..."}`).
+  - `Tool::Write` / `Edit` / `MultiEdit` / `Patch` → `custom_tool_call` with `name: "apply_patch"` (building a `*** Begin Patch ... *** End Patch` patch), with the matching result written as `custom_tool_call_output`.
+  - `Tool::Read` / `Tool::Other` → `function_call` (tool name sanitized to the OpenAI convention).
+  - If `$CODEX_HOME/state_5.sqlite` already exists, `CodexStore::save` best-effort syncs a row into the `threads` table with `history_mode = "legacy"` so Codex reads directly from the rollout JSONL file.

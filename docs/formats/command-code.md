@@ -1,17 +1,17 @@
-# Định dạng Session — Command Code
+# Session Format — Command Code
 
-> Đối chiếu từ `crates/x-code-core/src/harness/command_code.rs` và `crates/x-code-core/tests/parsers.rs`.
-> Phiên bản hỗ trợ: `>= 1.93.5` (verified: `1.94.0`).
+> Cross-checked against `crates/x-code-core/src/harness/command_code.rs` and `crates/x-code-core/tests/parsers.rs`.
+> Supported versions: `>= 1.93.5` (verified: `1.96.1`).
 
 ---
 
-## 1. Vị trí lưu trữ & Sidecar Metadata
+## 1. Storage Location & Sidecar Metadata
 
-- **File transcript**: `~/.commandcode/projects/<slug>/<session-id>.jsonl`
-- **File sidecar metadata**: `~/.commandcode/projects/<slug>/<session-id>.meta.json`
-- **Lệnh resume gốc**: `cmd --session <path>`
+- **Transcript file**: `~/.commandcode/projects/<slug>/<session-id>.jsonl`
+- **Sidecar metadata file**: `~/.commandcode/projects/<slug>/<session-id>.meta.json`
+- **Native resume command**: `cmd --session <path>`
 
-### Cấu trúc `<session-id>.meta.json` (`CommandCodeSidecarMeta`)
+### `<session-id>.meta.json` Structure (`CommandCodeSidecarMeta`)
 
 ```json
 {
@@ -23,31 +23,31 @@
   "createdAt": "2026-08-10T14:00:00.000Z"
 }
 ```
-*(Trường `title` hỗ trợ alias `name`; `gitBranch` hỗ trợ alias `git_branch` khi đọc.)*
+*(On read, `title` also accepts the alias `name`, and `gitBranch` accepts `git_branch`.)*
 
 ---
 
-## 2. Cấu trúc JSONL (V3, Pi-style & V2)
+## 2. JSONL Structure (V3, Pi-style & V2)
 
-`CommandCode` đọc được cả **V3**, **Pi-style**, và **V2**, nhưng khi ghi (`FromCommon`) luôn xuất định dạng **V3** sạch.
+`CommandCode` reads **V3**, **Pi-style**, and **V2**, but always writes clean **V3** (`FromCommon`).
 
-### 2.1. Format V3 (hiện tại)
-- **Dòng 1 (header)**: `{"type": "session", "version": 3, "id": "...", "timestamp": "...", "cwd": "..."}`
-- **Các dòng entry (cây DAG qua `id` / `parentId`)**:
-  - `type`: `"message"` (hoặc `"user"` / `"assistant"`, cùng các node bookkeeping như `"model_change"` vẫn giữ `id`/`parentId` để không gãy chuỗi cây).
-  - `id`: chuỗi ID node (khi `FromCommon` ghi ra 8 ký tự hex lấy từ `det_uuid`).
-  - `parentId`: ID của node cha (`null` ở root).
-  - `timestamp`, `model` (tùy chọn).
+### 2.1. V3 Format (current)
+- **Line 1 (header)**: `{"type": "session", "version": 3, "id": "...", "timestamp": "...", "cwd": "..."}`
+- **Entry lines (DAG via `id` / `parentId`)**:
+  - `type`: `"message"` (or `"user"` / `"assistant"`; bookkeeping nodes such as `"model_change"` also carry `id`/`parentId` so the tree chain stays intact).
+  - `id`: node ID string (`FromCommon` writes 8 hex characters derived from `det_uuid`).
+  - `parentId`: parent node ID (`null` at the root).
+  - `timestamp`, `model` (optional).
   - `message`: `{"role": "user" | "assistant" | "toolResult", "content": [...]}`.
-    - Với `Block::ToolResult`, V3 serialize `content` dạng mảng: `[{"type": "text", "text": "..."}]`.
-    - Hỗ trợ đọc cả block kiểu Anthropic (`tool_use` / `tool_result`) lẫn Pi-style (`toolCall` với `arguments`, `role: "toolResult"` với `toolCallId` và `isError`).
+    - For `Block::ToolResult`, V3 serializes `content` as an array: `[{"type": "text", "text": "..."}]`.
+    - Both Anthropic-style blocks (`tool_use` / `tool_result`) and Pi-style blocks (`toolCall` with `arguments`, `role: "toolResult"` with `toolCallId` and `isError`) are supported on read.
 
-### 2.2. Format V2 (legacy Vercel AI SDK — chỉ đọc)
-- Không có trường top-level `type`, thay bằng top-level `role: "user" | "assistant" | "tool"` và `content` (`tool-call` / `tool-result`).
+### 2.2. V2 Format (legacy Vercel AI SDK — read only)
+- No top-level `type` field; instead a top-level `role: "user" | "assistant" | "tool"` and `content` (`tool-call` / `tool-result`).
 
 ---
 
-## 3. Ví dụ JSONL (V3 / Pi-style)
+## 3. JSONL Example (V3 / Pi-style)
 
 ```jsonl
 {"type":"session","version":3,"id":"cmd-01hx","timestamp":"2026-08-10T14:00:00Z","cwd":"/repo/app"}
@@ -60,11 +60,11 @@
 
 ---
 
-## 4. Quy tắc chuyển đổi (`ToCommon` & `FromCommon`)
+## 4. Conversion Rules (`ToCommon` & `FromCommon`)
 
 - **`ToCommon`**:
-  - Dùng `tree::active_branch_indices` (chung với Claude Code) để lần từ conversational leaf mới nhất qua `parentId` (đi xuyên qua các node bookkeeping như `model_change`) về gốc, loại bỏ nhánh bị `/rewind`.
-  - Các entry `role: "toolResult" | "tool_result" | "tool"` được chuẩn hóa thành `Message { role: Role::User, content: [Block::ToolResult { ... }] }`.
+  - Uses `tree::active_branch_indices` (shared with Claude Code) to walk from the newest conversational leaf through `parentId` (passing through bookkeeping nodes such as `model_change`) back to the root, dropping branches abandoned via `/rewind`.
+  - Entries with `role: "toolResult" | "tool_result" | "tool"` are normalized into `Message { role: Role::User, content: [Block::ToolResult { ... }] }`.
 - **`FromCommon`**:
-  - Luôn sinh header `version: 3`, các entry `type: "message"` nối chuỗi tuyến tính bằng `id` (8-hex) và `parentId`, kèm sidecar `.meta.json`.
-  - Khi chuyển chéo từ agent khác (`!same_harness`), xóa `model` và `cli_version` về `None`.
+  - Always writes a `version: 3` header and `type: "message"` entries chained linearly by `id` (8-hex) and `parentId`, plus a `.meta.json` sidecar.
+  - When converting from another agent (`!same_harness`), reset `model` and `cli_version` to `None`.
