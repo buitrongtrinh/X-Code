@@ -1,5 +1,6 @@
 //! Unified Interactive Dashboard TUI:
-//! - Vertical Agent Launcher Screen (choose `[1]`-`[5]` with `↑`/`↓` + `Enter` or `1`-`5` to open Sessions)
+//! - Agents screen: a table of the 5 supported agents with version, compat status
+//!   (verified / untested / outdated) and session counts; `↑`/`↓` + `Enter` or `1`-`5`
 //! - Sessions Hub: Exact-CWD / Global list, `nucleo-matcher` fuzzy filter,
 //!   live Clean Handoff preview, and native/cross-agent resume
 
@@ -24,13 +25,10 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block as UiBlock, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph,
-    Wrap,
-};
+use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph, Wrap};
 use x_code_core::{Block, HandoffPolicy, HarnessId, LocalSession, Role, Tool};
 
-use crate::agents::{AgentInfo, refresh_agent_counts};
+use crate::agents::{AgentInfo, Compat, refresh_agent_counts};
 
 /// Outcome selected by the user inside the `X-Code` Unified Dashboard.
 #[derive(Debug, Clone)]
@@ -97,7 +95,7 @@ impl From<InitialScreen> for Screen {
 }
 
 const STATUS_MSG_TTL: Duration = Duration::from_millis(1600);
-const DELETE_CONFIRM_TTL: Duration = Duration::from_secs(3);
+const DELETE_CONFIRM_TTL: Duration = Duration::from_secs(6);
 
 struct AppState {
     origin_screen: Screen,
@@ -119,6 +117,8 @@ struct AppState {
     active_session_id: Option<String>,
     status_msg: Option<(String, Instant)>,
     matcher: Matcher,
+    /// Honors <https://no-color.org>: strip all colors when `NO_COLOR` is set.
+    no_color: bool,
 }
 
 impl AppState {
@@ -130,10 +130,10 @@ impl AppState {
         let initial_agent = config.initial_agent.unwrap_or_else(|| {
             agents
                 .iter()
-                .find(|a| a.available)
+                .find(|a| a.available && !is_coming_soon(a.harness))
                 .map_or(HarnessId::ClaudeCode, |a| a.harness)
         });
-        let initial_agent_idx = HarnessId::ALL
+        let initial_agent_idx = AGENT_ORDER
             .iter()
             .position(|h| *h == initial_agent)
             .unwrap_or(0);
@@ -158,6 +158,7 @@ impl AppState {
             active_session_id: config.active_session_id,
             status_msg: None,
             matcher: Matcher::new(Config::DEFAULT),
+            no_color: std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()),
         };
         app.recompute_filter();
         if screen == Screen::Sessions && !app.filtered_indices.is_empty() {
@@ -448,7 +449,7 @@ fn event_loop(
             Screen::Sessions => {
                 if let Some(del_idx) = app.pending_delete_index() {
                     app.pending_delete = None;
-                    if is_alt_d(key) {
+                    if is_delete_confirm(key) {
                         delete_selected_session(app, del_idx);
                     } else {
                         app.set_status("Delete cancelled.");
@@ -470,6 +471,10 @@ fn event_loop(
 }
 
 fn ensure_agent_available(app: &mut AppState, target: HarnessId) -> bool {
+    if is_coming_soon(target) {
+        app.set_status(format!("{} support is coming soon.", target.display_name()));
+        return false;
+    }
     if app.is_agent_available(target) {
         return true;
     }
@@ -480,10 +485,12 @@ fn ensure_agent_available(app: &mut AppState, target: HarnessId) -> bool {
     false
 }
 
-fn is_alt_d(key: KeyEvent) -> bool {
-    matches!(key.code, KeyCode::Char('d' | 'D'))
-        && key.modifiers.contains(KeyModifiers::ALT)
-        && !key.modifiers.contains(KeyModifiers::CONTROL)
+/// `y` / `Y` (without Ctrl/Alt) confirms a pending delete; any other key cancels it.
+fn is_delete_confirm(key: KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Char('y' | 'Y'))
+        && !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
 }
 
 fn open_selected_or_new(app: &mut AppState) -> Option<DashboardAction> {
@@ -505,7 +512,7 @@ fn select_target_agent(app: &mut AppState, target: HarnessId) -> bool {
         return false;
     }
     app.selected_agent = target;
-    if let Some(idx) = HarnessId::ALL.iter().position(|h| *h == target) {
+    if let Some(idx) = AGENT_ORDER.iter().position(|h| *h == target) {
         app.agent_idx = idx;
     }
     true
@@ -524,7 +531,7 @@ fn open_sessions_for_agent(app: &mut AppState, target: HarnessId) {
 }
 
 fn handle_agents_key(app: &mut AppState, key: KeyEvent) -> Option<DashboardAction> {
-    let len = HarnessId::ALL.len();
+    let len = AGENT_ORDER.len();
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') => Some(DashboardAction::Cancel),
@@ -551,7 +558,7 @@ fn handle_agents_key(app: &mut AppState, key: KeyEvent) -> Option<DashboardActio
             None
         }
         KeyCode::Enter | KeyCode::Char('s' | 'S') => {
-            open_sessions_for_agent(app, HarnessId::ALL[app.agent_idx]);
+            open_sessions_for_agent(app, AGENT_ORDER[app.agent_idx]);
             None
         }
         KeyCode::Char('r') => {
@@ -562,15 +569,9 @@ fn handle_agents_key(app: &mut AppState, key: KeyEvent) -> Option<DashboardActio
     }
 }
 
-const fn harness_for_digit(ch: char) -> Option<HarnessId> {
-    match ch {
-        '1' => Some(HarnessId::ClaudeCode),
-        '2' => Some(HarnessId::Codex),
-        '3' => Some(HarnessId::OpenCode),
-        '4' => Some(HarnessId::CommandCode),
-        '5' => Some(HarnessId::Antigravity),
-        _ => None,
-    }
+fn harness_for_digit(ch: char) -> Option<HarnessId> {
+    let idx = ch.to_digit(10)?.checked_sub(1)?;
+    AGENT_ORDER.get(usize::try_from(idx).ok()?).copied()
 }
 
 fn handle_search_key(app: &mut AppState, key: KeyEvent) -> Option<DashboardAction> {
@@ -681,7 +682,7 @@ fn handle_sessions_key(app: &mut AppState, key: KeyEvent) -> Option<DashboardAct
             None
         }
         KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => Some(DashboardAction::Cancel),
-        KeyCode::Char('d' | 'D') if is_alt_d(key) => {
+        KeyCode::Char('d') if !ctrl => {
             request_delete_selected_session(app);
             None
         }
@@ -733,10 +734,57 @@ fn handle_sessions_key(app: &mut AppState, key: KeyEvent) -> Option<DashboardAct
     }
 }
 
-const ROW_HIGHLIGHT_BG: Color = Color::Rgb(36, 40, 52);
-const MUTED: Color = Color::DarkGray;
+// ---------------------------------------------------------------------------
+// Theme: a single accent color plus grays. Status colors only carry meaning
+// (success / warning / danger); per-agent colors are reserved for badges.
+// `NO_COLOR` strips every color after rendering (see `draw_ui`).
+// ---------------------------------------------------------------------------
+const ACCENT: Color = Color::Cyan;
+const SUCCESS: Color = Color::Green;
+const WARN: Color = Color::Yellow;
+const DANGER: Color = Color::Red;
 const TEXT: Color = Color::White;
 const SUBTEXT: Color = Color::Gray;
+const MUTED: Color = Color::DarkGray;
+const ROW_HIGHLIGHT_BG: Color = Color::Rgb(36, 40, 52);
+
+/// Minimum body width (columns) at which the Sessions screen shows the preview pane.
+const PREVIEW_MIN_WIDTH: u16 = 100;
+
+/// Agents listed in the TUI but not selectable yet (codec still in progress).
+const COMING_SOON: &[HarnessId] = &[HarnessId::CommandCode];
+
+/// Display order of the agents (and their `1`-`5` shortcuts); coming-soon agents go last.
+const AGENT_ORDER: [HarnessId; 5] = [
+    HarnessId::ClaudeCode,
+    HarnessId::Codex,
+    HarnessId::OpenCode,
+    HarnessId::Antigravity,
+    HarnessId::CommandCode,
+];
+
+fn is_coming_soon(harness: HarnessId) -> bool {
+    COMING_SOON.contains(&harness)
+}
+
+// Agents table column widths.
+const COL_MARKER: usize = 2;
+const COL_NUM: usize = 3;
+const COL_NAME: usize = 15;
+const COL_VERSION: usize = 12;
+const COL_COMPAT: usize = 16;
+
+// Session list column widths.
+const BADGE_W: usize = 9;
+const TIME_W: usize = 5;
+
+fn muted() -> Style {
+    Style::default().fg(MUTED)
+}
+
+fn bold(color: Color) -> Style {
+    Style::default().fg(color).add_modifier(Modifier::BOLD)
+}
 
 #[cfg_attr(not(test), allow(dead_code))]
 fn padded_horizontal(area: Rect, pad: u16) -> Rect {
@@ -773,12 +821,29 @@ fn centered_frame(area: Rect, max_width: u16, h_pad: u16, v_pad: u16) -> Rect {
     }
 }
 
-fn compact_cwd(path: &str) -> String {
-    let parts: Vec<&str> = path.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
-    if parts.len() <= 2 {
-        path.to_string()
-    } else {
-        format!("…/{}/{}", parts[parts.len() - 2], parts[parts.len() - 1])
+/// Last path component of `cwd` (`~/src/app` → `app`), or `~` for the home directory.
+fn project_name(cwd: &str) -> String {
+    let short = tilde_path(cwd);
+    short
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .map_or(short.clone(), ToString::to_string)
+}
+
+/// Replaces a leading `$HOME` with `~` (`/home/me/src` → `~/src`).
+fn tilde_path(path: &str) -> String {
+    let Some(home) = std::env::var_os("HOME") else {
+        return path.to_string();
+    };
+    let home = home.to_string_lossy();
+    if home.is_empty() {
+        return path.to_string();
+    }
+    match path.strip_prefix(home.as_ref()) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_string(),
     }
 }
 
@@ -788,9 +853,24 @@ fn draw_h_divider(f: &mut ratatui::Frame<'_>, area: Rect) {
     }
     let line = "─".repeat(usize::from(area.width));
     f.render_widget(
-        Paragraph::new(Line::from(Span::styled(line, Style::default().fg(MUTED)))),
+        Paragraph::new(Line::from(Span::styled(line, muted()))),
         area,
     );
+}
+
+/// Draws a vertical `│` in the middle column of `area`.
+fn draw_v_divider(f: &mut ratatui::Frame<'_>, area: Rect) {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    let col = Rect {
+        x: area.x + area.width / 2,
+        y: area.y,
+        width: 1,
+        height: area.height,
+    };
+    let lines = vec![Line::from(Span::styled("│", muted())); usize::from(area.height)];
+    f.render_widget(Paragraph::new(lines), col);
 }
 
 fn truncate_str(s: &str, max_chars: usize) -> String {
@@ -857,132 +937,198 @@ fn format_relative_time(ts: DateTime<Utc>) -> String {
     ts.format("%m-%d").to_string()
 }
 
+/// Compact relative time for list columns: `now`, `5m`, `3h`, `2d`, `12-01`.
+fn format_relative_short(ts: DateTime<Utc>) -> String {
+    let secs = Utc::now().signed_duration_since(ts).num_seconds();
+    let (mins, hours) = (secs / 60, secs / 3600);
+    let days = hours / 24;
+    if secs < 0 || days >= 14 {
+        ts.format("%m-%d").to_string()
+    } else if secs < 60 {
+        "now".to_string()
+    } else if mins < 60 {
+        format!("{mins}m")
+    } else if hours < 24 {
+        format!("{hours}h")
+    } else {
+        format!("{days}d")
+    }
+}
+
+fn spans_width(spans: &[Span<'_>]) -> u16 {
+    u16::try_from(spans.iter().map(Span::width).sum::<usize>()).unwrap_or(u16::MAX)
+}
+
 fn draw_ui(f: &mut ratatui::Frame<'_>, app: &mut AppState, preview: &PreviewSnapshot) {
     f.render_widget(Clear, f.area());
     match app.screen {
         Screen::Agents => draw_agents_screen(f, app),
         Screen::Sessions => draw_sessions_screen(f, app, preview),
     }
+    if app.no_color {
+        for cell in &mut f.buffer_mut().content {
+            cell.set_fg(Color::Reset);
+            cell.set_bg(Color::Reset);
+        }
+    }
 }
 
-fn draw_top_bar(f: &mut ratatui::Frame<'_>, app: &AppState, area: Rect) {
+/// `X-Code · ~/cwd  ● active` on the left, screen-specific `right` spans, then a divider.
+fn draw_top_bar(f: &mut ratatui::Frame<'_>, app: &AppState, area: Rect, right: Vec<Span<'static>>) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Length(1)])
         .split(area);
-
-    let agents_active = app.screen == Screen::Agents;
-    let scope_val = if app.show_all {
-        "all dirs"
-    } else {
-        "current dir"
-    };
-    let right_text = if agents_active {
-        "Launcher".to_string()
-    } else {
-        format!("Scope: {scope_val} (Tab)")
-    };
-    let right_width = u16::try_from(right_text.chars().count()).unwrap_or(u16::MAX);
-
     let cols = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Min(10), Constraint::Length(right_width)])
+        .constraints([Constraint::Min(10), Constraint::Length(spans_width(&right))])
         .split(rows[0]);
 
-    let active_suffix = app
-        .active_label
-        .as_deref()
-        .map_or_default(|lbl| format!("  ● {lbl}"));
-    let cwd_raw = app
+    let cwd = app
         .repo_cwd
         .as_deref()
-        .map_or_else(|| "-".to_string(), |p| p.display().to_string());
-    let reserved = "X-Code".chars().count() + 2 + active_suffix.chars().count() + 2;
+        .map_or_else(|| "-".to_string(), |p| tilde_path(&p.display().to_string()));
+    let active = app.active_label.as_deref().map(|lbl| format!("  ● {lbl}"));
+    let reserved =
+        "X-Code · ".chars().count() + active.as_ref().map_or(0, |a| a.chars().count()) + 2;
     let max_cwd = usize::from(cols[0].width).saturating_sub(reserved);
-    let cwd_display = truncate_str(&cwd_raw, max_cwd);
 
-    let mut left_spans = vec![
-        Span::styled(
-            "X-Code",
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("  "),
-        Span::styled(cwd_display, Style::default().fg(MUTED)),
+    let mut left = vec![
+        Span::styled("X-Code", bold(ACCENT)),
+        Span::styled(" · ", muted()),
+        Span::styled(truncate_str(&cwd, max_cwd), Style::default().fg(SUBTEXT)),
     ];
-    if let Some(lbl) = &app.active_label {
-        left_spans.push(Span::styled(
-            format!("  ● {lbl}"),
-            Style::default().fg(Color::Green),
-        ));
+    if let Some(active) = active {
+        left.push(Span::styled(active, Style::default().fg(SUCCESS)));
     }
-    f.render_widget(Paragraph::new(Line::from(left_spans)), cols[0]);
-
-    let right_spans = if agents_active {
-        vec![Span::styled("Launcher", Style::default().fg(MUTED))]
-    } else {
-        vec![
-            Span::styled("Scope: ", Style::default().fg(MUTED)),
-            Span::styled(
-                scope_val,
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" (Tab)", Style::default().fg(MUTED)),
-        ]
-    };
-    f.render_widget(Paragraph::new(Line::from(right_spans)), cols[1]);
+    f.render_widget(Paragraph::new(Line::from(left)), cols[0]);
+    f.render_widget(Paragraph::new(Line::from(right)), cols[1]);
     draw_h_divider(f, rows[1]);
 }
 
-fn draw_xcode_banner(f: &mut ratatui::Frame<'_>, area: Rect) {
-    const LOGO_ROWS: [(&str, &str, &str); 4] = [
-        (
-            "██▄  ▄██",
-            "        ",
-            " ▄█████▄                  ██          ",
-        ),
-        (
-            " ▀████▀ ",
-            "  ▄▄▄▄  ",
-            "██    ▀▀   ▄█▀▀█▄    ▄█▀▀▀██   ▄█▀▀█▄ ",
-        ),
-        (
-            " ▄████▄ ",
-            "  ▀▀▀▀  ",
-            "██    ▄▄  ██    ██  ██    ██  ██▀▀▀▀▀▀",
-        ),
-        (
-            "██▀  ▀██",
-            "        ",
-            " ▀█████▀   ▀█▄▄█▀    ▀█▄▄▄██   ▀█▄▄█▀ ",
-        ),
-    ];
+/// Builds `key desc · key desc …`, dropping trailing hints that do not fit `width`.
+fn hint_line(hints: &[(&'static str, &'static str)], width: usize) -> Line<'static> {
+    let mut spans = Vec::new();
+    let mut used = 0;
+    for (i, &(key, desc)) in hints.iter().enumerate() {
+        let sep = if i == 0 { "" } else { " · " };
+        let w = sep.chars().count() + key.chars().count() + 1 + desc.chars().count();
+        if used + w > width {
+            break;
+        }
+        used += w;
+        if !sep.is_empty() {
+            spans.push(Span::styled(sep, muted()));
+        }
+        spans.push(Span::styled(key, bold(SUBTEXT)));
+        spans.push(Span::styled(format!(" {desc}"), muted()));
+    }
+    Line::from(spans)
+}
 
-    let x_style = Style::default()
-        .fg(Color::Cyan)
-        .add_modifier(Modifier::BOLD);
-    let dash_style = Style::default().fg(MUTED);
-    let code_style = Style::default().fg(TEXT).add_modifier(Modifier::BOLD);
+/// Divider + one footer line: `override_line`, else the status message, else `hints`.
+fn draw_footer(
+    f: &mut ratatui::Frame<'_>,
+    app: &AppState,
+    area: Rect,
+    override_line: Option<Line<'static>>,
+    hints: &[(&'static str, &'static str)],
+) {
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Length(1)])
+        .split(area);
+    draw_h_divider(f, rows[0]);
+    let line = override_line.unwrap_or_else(|| {
+        app.status_text().map_or_else(
+            || hint_line(hints, usize::from(rows[1].width)),
+            |msg| Line::from(Span::styled(msg.to_string(), Style::default().fg(ACCENT))),
+        )
+    });
+    f.render_widget(Paragraph::new(line), rows[1]);
+}
 
-    let mut lines: Vec<Line<'static>> = LOGO_ROWS
+// ---------------------------------------------------------------------------
+// Agents screen
+// ---------------------------------------------------------------------------
+
+/// Logo variants for the Agents screen, picked by [`pick_banner`] from the free space.
+const LOGO_LARGE: [(&str, &str, &str); 4] = [
+    (
+        "██▄  ▄██",
+        "        ",
+        " ▄█████▄                  ██          ",
+    ),
+    (
+        " ▀████▀ ",
+        "  ▄▄▄▄  ",
+        "██    ▀▀   ▄█▀▀█▄    ▄█▀▀▀██   ▄█▀▀█▄ ",
+    ),
+    (
+        " ▄████▄ ",
+        "  ▀▀▀▀  ",
+        "██    ▄▄  ██    ██  ██    ██  ██▀▀▀▀▀▀",
+    ),
+    (
+        "██▀  ▀██",
+        "        ",
+        " ▀█████▀   ▀█▄▄█▀    ▀█▄▄▄██   ▀█▄▄█▀ ",
+    ),
+];
+const LOGO_SMALL: [(&str, &str, &str); 2] = [
+    ("▀▄▀", " ▄▄ ", "█▀▀ █▀█ █▀▄ █▀▀"),
+    ("█ █", "    ", "█▄▄ █▄█ █▄▀ ██▄"),
+];
+const TAGLINE: &str = "Resume any session in any coding agent";
+
+/// Largest logo that fits `free_w` × `free_h` (rows left after the table), with a
+/// blank line above it and the tagline below; `None` when even the small one does not fit.
+fn pick_banner(
+    free_w: u16,
+    free_h: u16,
+) -> Option<&'static [(&'static str, &'static str, &'static str)]> {
+    // 1 gap row above the banner (the table already starts with a blank row).
+    let needs = |logo: &[(&str, &str, &str)]| banner_height(logo).saturating_add(1);
+    let width = |logo: &[(&str, &str, &str)]| {
+        logo.iter()
+            .map(|(a, b, c)| a.chars().count() + b.chars().count() + c.chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(TAGLINE.chars().count())
+    };
+    [&LOGO_LARGE[..], &LOGO_SMALL[..]]
+        .into_iter()
+        .find(|logo| free_h >= needs(logo) && usize::from(free_w) >= width(logo))
+}
+
+/// Logo rows, a blank spacer (large logo only), then the tagline.
+fn banner_height(logo: &[(&str, &str, &str)]) -> u16 {
+    u16::try_from(logo.len() + usize::from(has_spacer(logo)) + 1).unwrap_or(u16::MAX)
+}
+
+fn has_spacer(logo: &[(&str, &str, &str)]) -> bool {
+    logo.len() > LOGO_SMALL.len()
+}
+
+fn draw_xcode_banner(
+    f: &mut ratatui::Frame<'_>,
+    area: Rect,
+    logo: &[(&'static str, &'static str, &'static str)],
+) {
+    let mut lines: Vec<Line<'static>> = logo
         .iter()
         .map(|&(x_part, dash_part, code_part)| {
             Line::from(vec![
-                Span::styled(x_part, x_style),
-                Span::styled(dash_part, dash_style),
-                Span::styled(code_part, code_style),
+                Span::styled(x_part, bold(ACCENT)),
+                Span::styled(dash_part, muted()),
+                Span::styled(code_part, bold(TEXT)),
             ])
         })
         .collect();
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "Cross-Agent Coding Launcher · /x-resume",
-        Style::default().fg(MUTED),
-    )));
-
+    if has_spacer(logo) {
+        lines.push(Line::from(""));
+    }
+    lines.push(Line::from(Span::styled(TAGLINE, muted())));
     f.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
 }
 
@@ -992,65 +1138,101 @@ fn draw_agents_screen(f: &mut ratatui::Frame<'_>, app: &AppState) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(2),
-            Constraint::Min(9),
+            Constraint::Min(1),
             Constraint::Length(2),
         ])
         .split(main);
 
-    draw_top_bar(f, app, root[0]);
+    let version = Span::styled(format!("v{}", env!("CARGO_PKG_VERSION")), muted());
+    draw_top_bar(f, app, root[0], vec![version]);
 
-    let body = root[1];
-    let (card_area, path_area) = if body.width >= 58 && body.height >= 16 {
-        let top_pad = body.height.saturating_sub(16) / 3;
-        let sections = Layout::default()
+    // Table: blank, header, one row per agent, blank, path, note.
+    let table_h = u16::try_from(2 + AGENT_ORDER.len() + 3).unwrap_or(u16::MAX);
+    let free_h = root[1].height.saturating_sub(table_h);
+    let body = if let Some(logo) = pick_banner(root[1].width, free_h) {
+        let parts = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(top_pad),
-                Constraint::Length(6),
-                Constraint::Length(2),
-                Constraint::Length(7),
                 Constraint::Length(1),
+                Constraint::Length(banner_height(logo)),
                 Constraint::Min(0),
             ])
-            .split(body);
-        draw_xcode_banner(f, sections[1]);
-        (sections[3], sections[4])
+            .split(root[1]);
+        draw_xcode_banner(f, parts[1], logo);
+        parts[2]
     } else {
-        let sections = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(1),
-                Constraint::Length(7),
-                Constraint::Length(1),
-                Constraint::Min(0),
-            ])
-            .split(body);
-        (sections[1], sections[2])
+        root[1]
     };
 
-    let card = UiBlock::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(MUTED))
-        .padding(Padding::horizontal(1))
-        .title(Span::styled(
-            " CODING AGENTS ",
-            Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
-        ));
-    let card_inner = card.inner(card_area);
-    f.render_widget(card, card_area);
-
-    let agent_constraints = vec![Constraint::Length(1); HarnessId::ALL.len()];
-    let agent_rows = Layout::default()
+    let mut constraints = vec![Constraint::Length(1); usize::from(table_h)];
+    constraints.push(Constraint::Min(0));
+    let rows = Layout::default()
         .direction(Direction::Vertical)
-        .constraints(agent_constraints)
-        .split(card_inner);
-    for (idx, harness) in HarnessId::ALL.iter().enumerate() {
-        draw_agent_row(f, app, idx, *harness, agent_rows[idx]);
-    }
+        .constraints(constraints)
+        .split(body);
 
-    draw_selected_agent_path(f, app, path_area);
-    draw_agents_footer(f, app, root[2]);
+    draw_agent_header(f, rows[1]);
+    for (idx, harness) in AGENT_ORDER.iter().enumerate() {
+        draw_agent_row(f, app, idx, *harness, rows[2 + idx]);
+    }
+    let after = 2 + AGENT_ORDER.len();
+    draw_selected_agent_details(f, app, rows[after + 1], rows[after + 2]);
+
+    let exit = if app.active_label.is_some() {
+        "return"
+    } else {
+        "quit"
+    };
+    let hints = [
+        ("↑↓", "select"),
+        ("enter", "open"),
+        ("1-5", "jump"),
+        ("r", "refresh"),
+        ("q", exit),
+    ];
+    draw_footer(f, app, root[2], None, &hints);
+}
+
+fn table_prefix_width() -> usize {
+    COL_MARKER + COL_NUM + COL_NAME + COL_VERSION + COL_COMPAT
+}
+
+fn draw_agent_header(f: &mut ratatui::Frame<'_>, area: Rect) {
+    let left = format!(
+        "{:w$}{:<n$}{:<v$}{:<c$}",
+        "",
+        "AGENT",
+        "VERSION",
+        "COMPAT",
+        w = COL_MARKER + COL_NUM,
+        n = COL_NAME,
+        v = COL_VERSION,
+        c = COL_COMPAT,
+    );
+    let right = format!("SESSIONS {}", session_counts("here", "all"));
+    let total = usize::from(area.width);
+    let mut spans = vec![Span::styled(left, muted().add_modifier(Modifier::BOLD))];
+    if total > table_prefix_width() + right.chars().count() {
+        let gap = total - table_prefix_width() - right.chars().count();
+        spans.push(Span::raw(" ".repeat(gap)));
+        spans.push(Span::styled(right, muted().add_modifier(Modifier::BOLD)));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// Fixed-width `here / all` cell so the `/` lines up across rows and the header.
+fn session_counts(here: impl std::fmt::Display, all: impl std::fmt::Display) -> String {
+    format!("{here:>4} / {all:<4}")
+}
+
+fn compat_label(compat: Compat) -> (&'static str, Style) {
+    match compat {
+        Compat::Verified => ("✓ verified", Style::default().fg(SUCCESS)),
+        Compat::Untested => ("↑ untested", Style::default().fg(WARN)),
+        Compat::Outdated => ("⚠ outdated", bold(WARN)),
+        Compat::Unknown => ("? unknown", muted()),
+        Compat::NotInstalled => ("✗ not installed", muted()),
+    }
 }
 
 fn draw_agent_row(
@@ -1060,132 +1242,144 @@ fn draw_agent_row(
     harness: HarnessId,
     area: Rect,
 ) {
-    const PREFIX_W: usize = 2 + 3 + 15 + 2;
-
     let selected = idx == app.agent_idx;
     let info = app.agent_info(harness);
-    let available = info.is_some_and(|a| a.available);
-    let version = info
-        .and_then(|a| a.version.as_deref())
-        .unwrap_or("installed");
-    let cwd_count = info.map_or(0, |a| a.session_count_cwd);
-    let all_count = info.map_or(0, |a| a.session_count_all);
-
-    let full_counts = format!("{cwd_count} here · {all_count} all");
-    let compact_counts = format!("{cwd_count} here");
-    let total_w = usize::from(area.width);
-    let counts_text = if total_w >= PREFIX_W + 12 + 2 + full_counts.chars().count() {
-        full_counts
-    } else if total_w > PREFIX_W + compact_counts.chars().count() + 4 {
-        compact_counts
+    let compat = info.map_or(Compat::NotInstalled, AgentInfo::compat);
+    let version = info.and_then(AgentInfo::short_version).unwrap_or_else(|| {
+        if compat == Compat::NotInstalled {
+            "—".to_string()
+        } else {
+            "?".to_string()
+        }
+    });
+    let coming_soon = is_coming_soon(harness);
+    let (compat_text, compat_style) = if coming_soon {
+        ("coming soon", muted().add_modifier(Modifier::ITALIC))
     } else {
-        String::new()
+        compat_label(compat)
     };
-    let counts_len = counts_text.chars().count();
-    let max_status_w = total_w.saturating_sub(PREFIX_W + counts_len + 2);
+
+    let name_style = if selected {
+        bold(TEXT)
+    } else if coming_soon || compat == Compat::NotInstalled {
+        muted()
+    } else {
+        Style::default().fg(SUBTEXT)
+    };
+    let value_style = Style::default().fg(if selected { TEXT } else { SUBTEXT });
+
+    let mut spans = vec![
+        Span::styled(
+            if selected { "▌ " } else { "  " },
+            Style::default().fg(ACCENT),
+        ),
+        Span::styled(format!("{:<w$}", idx + 1, w = COL_NUM), muted()),
+        Span::styled(
+            format!("{:<w$}", harness.display_name(), w = COL_NAME),
+            name_style,
+        ),
+        Span::styled(
+            format!(
+                "{:<w$}",
+                truncate_str(&version, COL_VERSION - 1),
+                w = COL_VERSION
+            ),
+            value_style,
+        ),
+        Span::styled(format!("{compat_text:<COL_COMPAT$}"), compat_style),
+    ];
+
+    let counts = info.filter(|_| !coming_soon).map_or_else(String::new, |a| {
+        session_counts(a.session_count_cwd, a.session_count_all)
+    });
+    let total = usize::from(area.width);
+    let counts_w = counts.chars().count();
+    if !counts.is_empty() && total > table_prefix_width() + counts_w {
+        spans.push(Span::raw(
+            " ".repeat(total - table_prefix_width() - counts_w),
+        ));
+        spans.push(Span::styled(
+            counts,
+            Style::default().fg(if selected { SUBTEXT } else { MUTED }),
+        ));
+    }
 
     let row_style = if selected {
         Style::default().bg(ROW_HIGHLIGHT_BG)
     } else {
         Style::default()
     };
-
-    let marker = if selected { "▌ " } else { "  " };
-    let marker_style = if selected {
-        Style::default()
-            .fg(badge_color(harness))
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(MUTED)
-    };
-    let num_style = if selected {
-        Style::default().fg(TEXT).add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(MUTED)
-    };
-    let name_style = if selected {
-        Style::default().fg(TEXT).add_modifier(Modifier::BOLD)
-    } else if available {
-        Style::default().fg(SUBTEXT)
-    } else {
-        Style::default().fg(MUTED)
-    };
-
-    let version_ok = info.is_some_and(|a| a.version_ok != Some(false));
-    let (status_dot, status_text, dot_color, ver_style) = if available && !version_ok {
-        let warn_raw = format!(
-            "{} (req >={})",
-            truncate_str(version, 15),
-            harness.min_version()
-        );
-        (
-            "⚠ ",
-            truncate_str(&warn_raw, max_status_w.min(30)),
-            Color::Yellow,
-            Style::default().fg(Color::Yellow),
-        )
-    } else if available {
-        (
-            "✓ ",
-            truncate_str(version, max_status_w.min(28)),
-            Color::Green,
-            if selected {
-                Style::default().fg(TEXT)
-            } else {
-                Style::default().fg(SUBTEXT)
-            },
-        )
-    } else {
-        (
-            "✗ ",
-            truncate_str("not installed", max_status_w),
-            Color::Red,
-            Style::default().fg(MUTED),
-        )
-    };
-
-    let counts_style = if selected {
-        Style::default().fg(SUBTEXT)
-    } else {
-        Style::default().fg(MUTED)
-    };
-
-    let left_prefix_len = PREFIX_W + status_text.chars().count();
-    let gap = total_w.saturating_sub(left_prefix_len + counts_len).max(1);
-
-    let mut spans = vec![
-        Span::styled(marker, marker_style),
-        Span::styled(format!("{}  ", idx + 1), num_style),
-        Span::styled(format!("{:<15}", harness.display_name()), name_style),
-        Span::styled(status_dot, Style::default().fg(dot_color)),
-        Span::styled(status_text, ver_style),
-    ];
-    if !counts_text.is_empty() {
-        spans.push(Span::raw(" ".repeat(gap)));
-        spans.push(Span::styled(counts_text, counts_style));
-    }
-
     f.render_widget(Paragraph::new(Line::from(spans)).style(row_style), area);
 }
 
-fn draw_selected_agent_path(f: &mut ratatui::Frame<'_>, app: &AppState, area: Rect) {
-    let harness = HarnessId::ALL[app.agent_idx];
+fn draw_selected_agent_details(
+    f: &mut ratatui::Frame<'_>,
+    app: &AppState,
+    path_area: Rect,
+    note_area: Rect,
+) {
+    let harness = AGENT_ORDER[app.agent_idx];
     let info = app.agent_info(harness);
-    let msg = if info.is_some_and(|a| a.available) {
-        let path_str = info
-            .and_then(|a| a.resolved_path.as_deref())
-            .map_or_else(|| "-".to_string(), |p| p.display().to_string());
-        let max_len = usize::from(area.width).saturating_sub(9);
-        format!("   Path: {}", truncate_str(&path_str, max_len))
-    } else {
-        "   Not installed on PATH".to_string()
-    };
+    let compat = info.map_or(Compat::NotInstalled, AgentInfo::compat);
+    let indent = " ".repeat(COL_MARKER + COL_NUM);
+    let budget = usize::from(path_area.width).saturating_sub(indent.len());
 
+    if is_coming_soon(harness) {
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                format!(
+                    "{indent}{}",
+                    truncate_str(
+                        &format!("{} support is coming soon.", harness.display_name()),
+                        budget
+                    )
+                ),
+                muted(),
+            ))),
+            path_area,
+        );
+        return;
+    }
+    let path = info
+        .filter(|a| a.available)
+        .and_then(|a| a.resolved_path.as_deref())
+        .map_or_else(
+            || format!("{} is not installed on PATH", harness.display_name()),
+            |p| tilde_path(&p.display().to_string()),
+        );
     f.render_widget(
-        Paragraph::new(Line::from(Span::styled(msg, Style::default().fg(MUTED)))),
-        area,
+        Paragraph::new(Line::from(Span::styled(
+            format!("{indent}{}", truncate_str(&path, budget)),
+            muted(),
+        ))),
+        path_area,
     );
+
+    let note = match compat {
+        Compat::Untested => Some(format!(
+            "Verified up to {}; newer releases may change the session format.",
+            harness.verified_version()
+        )),
+        Compat::Outdated => Some(format!(
+            "Requires {} or newer for reliable native resume.",
+            harness.min_version()
+        )),
+        _ => None,
+    };
+    if let Some(note) = note {
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                format!("{indent}{}", truncate_str(&note, budget)),
+                Style::default().fg(WARN),
+            ))),
+            note_area,
+        );
+    }
 }
+
+// ---------------------------------------------------------------------------
+// Sessions screen
+// ---------------------------------------------------------------------------
 
 fn draw_sessions_screen(f: &mut ratatui::Frame<'_>, app: &mut AppState, preview: &PreviewSnapshot) {
     let main = centered_frame(f.area(), 144, 2, 1);
@@ -1193,178 +1387,99 @@ fn draw_sessions_screen(f: &mut ratatui::Frame<'_>, app: &mut AppState, preview:
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(2),
-            Constraint::Length(3),
-            Constraint::Min(6),
+            Constraint::Min(3),
             Constraint::Length(2),
         ])
         .split(main);
 
-    draw_top_bar(f, app, root[0]);
-    draw_target_and_filter_bar(f, app, root[1]);
-    draw_sessions_and_preview(f, app, preview, root[2]);
-    draw_sessions_footer(f, app, root[3]);
+    draw_top_bar(f, app, root[0], sessions_top_right(app));
+    draw_sessions_body(f, app, preview, root[1]);
+    draw_sessions_footer(f, app, root[2]);
 }
 
-fn draw_agents_footer(f: &mut ratatui::Frame<'_>, app: &AppState, area: Rect) {
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1), Constraint::Length(1)])
-        .split(area);
-    draw_h_divider(f, rows[0]);
-
-    if let Some(msg) = app.status_text() {
-        f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                msg,
-                Style::default().fg(Color::Yellow),
-            ))),
-            rows[1],
-        );
-        return;
-    }
-
-    let esc_label = if app.active_label.is_some() {
-        "return"
-    } else {
-        "quit"
-    };
-    let mut spans = Vec::new();
-    push_hint(&mut spans, "↑↓", Color::Cyan, "select");
-    push_hint(&mut spans, "Enter/1-5", TEXT, "sessions");
-    push_hint(&mut spans, "r", Color::Cyan, "refresh");
-    push_hint(&mut spans, "q", Color::Red, esc_label);
-    f.render_widget(Paragraph::new(Line::from(spans)), rows[1]);
+fn sessions_top_right(app: &AppState) -> Vec<Span<'static>> {
+    let target = app.selected_agent;
+    let scope = if app.show_all { "all dirs" } else { "this dir" };
+    vec![
+        Span::styled("target ", muted()),
+        Span::styled(target.short_badge(), bold(badge_color(target))),
+        Span::styled(" (1-5)", muted()),
+        Span::styled("   scope ", muted()),
+        Span::styled(scope, Style::default().fg(TEXT)),
+        Span::styled(" (tab)", muted()),
+    ]
 }
 
-fn draw_target_and_filter_bar(f: &mut ratatui::Frame<'_>, app: &AppState, area: Rect) {
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .split(area);
-
-    let mut target_spans = vec![Span::styled("Target: ", Style::default().fg(MUTED))];
-    for (idx, &harness) in HarnessId::ALL.iter().enumerate() {
-        let num = idx + 1;
-        let badge = harness.short_badge();
-        if harness == app.selected_agent {
-            target_spans.push(Span::styled(
-                format!(" [{num}] {badge} "),
-                Style::default()
-                    .fg(badge_color(harness))
-                    .bg(ROW_HIGHLIGHT_BG)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            target_spans.push(Span::raw(" "));
-        } else if app.is_agent_available(harness) {
-            target_spans.push(Span::styled(
-                format!("[{num}] {badge}  "),
-                Style::default().fg(SUBTEXT),
-            ));
-        } else {
-            target_spans.push(Span::styled(
-                format!("[{num}] {badge}  "),
-                Style::default().fg(MUTED).add_modifier(Modifier::DIM),
-            ));
-        }
-    }
-    f.render_widget(Paragraph::new(Line::from(target_spans)), rows[0]);
-
-    let match_count = if app.query.trim().is_empty() {
-        String::new()
-    } else if app.filtered_indices.len() == 1 {
-        "1 match".to_string()
-    } else {
-        format!("{} matches", app.filtered_indices.len())
-    };
-    let count_w = u16::try_from(match_count.chars().count()).unwrap_or(u16::MAX);
-    let search_cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Min(10), Constraint::Length(count_w)])
-        .split(rows[1]);
-
-    let prompt_style = if app.search_focused {
-        Style::default()
-            .fg(Color::Cyan)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(MUTED)
-    };
-    let mut left_spans = vec![Span::styled("/ ", prompt_style)];
-    if app.query.is_empty() && !app.search_focused {
-        left_spans.push(Span::styled(
-            "press / to filter sessions…",
-            Style::default().fg(MUTED),
-        ));
-    } else {
-        left_spans.push(Span::styled(&app.query, Style::default().fg(TEXT)));
-        if app.search_focused {
-            left_spans.push(Span::styled("█", Style::default().fg(Color::Cyan)));
-        }
-    }
-    f.render_widget(Paragraph::new(Line::from(left_spans)), search_cols[0]);
-    if !match_count.is_empty() {
-        f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                match_count,
-                Style::default().fg(Color::Cyan),
-            ))),
-            search_cols[1],
-        );
-    }
-    draw_h_divider(f, rows[2]);
-}
-
-fn draw_sessions_and_preview(
+fn draw_sessions_body(
     f: &mut ratatui::Frame<'_>,
     app: &mut AppState,
     preview: &PreviewSnapshot,
     area: Rect,
 ) {
-    let show_preview = area.width >= 88;
-    let (left_area, right_area) = if show_preview {
-        let body_chunks = Layout::default()
+    let (list_area, preview_area) = if area.width >= PREVIEW_MIN_WIDTH {
+        let cols = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([
                 Constraint::Percentage(44),
-                Constraint::Length(1),
-                Constraint::Percentage(56),
+                Constraint::Length(3),
+                Constraint::Min(10),
             ])
             .split(area);
-        (body_chunks[0], Some(body_chunks[2]))
+        draw_v_divider(f, cols[1]);
+        (cols[0], Some(cols[2]))
     } else {
         (area, None)
     };
 
-    let left_block = UiBlock::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(MUTED))
-        .padding(Padding::horizontal(1))
-        .title(Span::styled(
-            format!(" SESSIONS ({}) ", app.filtered_indices.len()),
-            Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
-        ));
-    let left_inner = left_block.inner(left_area);
-    f.render_widget(left_block, left_area);
+    let parts = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(1),
+        ])
+        .split(list_area);
+    draw_list_header(f, app, parts[0]);
 
-    let list_w = usize::from(left_inner.width);
-    let items = build_session_list_items(app, list_w);
-    let list = List::new(items)
+    // The highlight symbol takes 2 columns.
+    let list_w = usize::from(parts[2].width).saturating_sub(2);
+    let list = List::new(build_session_list_items(app, list_w))
         .highlight_style(
             Style::default()
                 .bg(ROW_HIGHLIGHT_BG)
                 .add_modifier(Modifier::BOLD),
         )
         .highlight_symbol("▌ ");
-    f.render_stateful_widget(list, left_inner, &mut app.list_state);
+    f.render_stateful_widget(list, parts[2], &mut app.list_state);
 
-    if let Some(preview_area) = right_area {
+    if let Some(preview_area) = preview_area {
         draw_preview_pane(f, app, preview, preview_area);
     }
+}
+
+fn draw_list_header(f: &mut ratatui::Frame<'_>, app: &AppState, area: Rect) {
+    let mut spans = vec![
+        Span::styled(
+            format!("SESSIONS {}", app.filtered_indices.len()),
+            muted().add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("   "),
+    ];
+    if app.search_focused || !app.query.is_empty() {
+        let prompt = if app.search_focused {
+            bold(ACCENT)
+        } else {
+            muted()
+        };
+        spans.push(Span::styled("/ ", prompt));
+        spans.push(Span::styled(app.query.clone(), Style::default().fg(TEXT)));
+        if app.search_focused {
+            spans.push(Span::styled("█", Style::default().fg(ACCENT)));
+        }
+    } else {
+        spans.push(Span::styled("/ filter", muted()));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn build_preview_header_lines(
@@ -1374,22 +1489,19 @@ fn build_preview_header_lines(
     inner_w: usize,
 ) -> Vec<Line<'static>> {
     let title = sanitize_session_title(sel.meta.title.as_deref().unwrap_or_default());
-    let title_line = Line::from(Span::styled(
-        truncate_words(&title, inner_w),
-        Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
-    ));
+    let title_line = Line::from(Span::styled(truncate_words(&title, inner_w), bold(TEXT)));
 
     let target = app.selected_agent;
     let (mode_text, mode_color) = if sel.harness == target {
-        ("● Native".to_string(), Color::Green)
+        ("● native".to_string(), SUCCESS)
     } else {
         (
             format!(
-                "⇄ Convert {} → {}",
+                "⇄ convert {} → {}",
                 sel.harness.short_badge(),
                 target.short_badge()
             ),
-            Color::Cyan,
+            ACCENT,
         )
     };
     let turns = preview.turn_count;
@@ -1409,11 +1521,8 @@ fn build_preview_header_lines(
     let suffix = truncate_str(&format!(" · {}", suffix_parts.join(" · ")), suffix_budget);
 
     let meta_line = Line::from(vec![
-        Span::styled(
-            mode_text,
-            Style::default().fg(mode_color).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(suffix, Style::default().fg(MUTED)),
+        Span::styled(mode_text, Style::default().fg(mode_color)),
+        Span::styled(suffix, muted()),
     ]);
 
     let mut header_lines = vec![title_line, meta_line];
@@ -1421,14 +1530,11 @@ fn build_preview_header_lines(
         && let Some(cwd) = preview.cwd.as_deref()
     {
         header_lines.push(Line::from(Span::styled(
-            format!("CWD: {}", truncate_str(cwd, inner_w.saturating_sub(5))),
-            Style::default().fg(MUTED),
+            truncate_str(&tilde_path(cwd), inner_w),
+            muted(),
         )));
     }
-    header_lines.push(Line::from(Span::styled(
-        "─".repeat(inner_w),
-        Style::default().fg(MUTED),
-    )));
+    header_lines.push(Line::from(Span::styled("─".repeat(inner_w), muted())));
     header_lines
 }
 
@@ -1448,20 +1554,13 @@ fn build_preview_body_lines(
         let is_latest = idx >= latest_threshold;
         let line = match entry.role {
             Role::User => {
-                let prefix_style = if is_latest {
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(Color::Cyan)
-                };
                 let text_style = if is_latest {
-                    Style::default().fg(TEXT).add_modifier(Modifier::BOLD)
+                    bold(TEXT)
                 } else {
                     Style::default().fg(SUBTEXT)
                 };
                 Line::from(vec![
-                    Span::styled("› ", prefix_style),
+                    Span::styled("› ", Style::default().fg(ACCENT)),
                     Span::styled(
                         truncate_words(&entry.text, inner_w.saturating_sub(2)),
                         text_style,
@@ -1469,20 +1568,15 @@ fn build_preview_body_lines(
                 ])
             }
             Role::Assistant => {
-                let prefix_color = if entry.is_tool_fallback {
-                    Color::Yellow
-                } else {
-                    Color::Green
-                };
                 let text_color = if entry.is_tool_fallback {
-                    Color::Yellow
+                    SUBTEXT
                 } else if is_latest {
                     TEXT
                 } else {
                     MUTED
                 };
                 Line::from(vec![
-                    Span::styled("  ↳ ", Style::default().fg(prefix_color)),
+                    Span::styled("  ↳ ", muted()),
                     Span::styled(
                         truncate_words(&entry.text, inner_w.saturating_sub(4)),
                         Style::default().fg(text_color),
@@ -1505,72 +1599,38 @@ fn draw_preview_pane(
     f: &mut ratatui::Frame<'_>,
     app: &AppState,
     preview: &PreviewSnapshot,
-    preview_area: Rect,
+    area: Rect,
 ) {
-    let sel = app.selected_session();
-    let right_title = if sel.is_some() {
-        " PREVIEW "
-    } else {
-        " NEW SESSION "
-    };
-
-    let right_block = UiBlock::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(MUTED))
-        .padding(Padding::horizontal(1))
-        .title(Span::styled(
-            right_title,
-            Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
-        ));
-    let right_inner = right_block.inner(preview_area);
-    f.render_widget(right_block, preview_area);
-
-    let Some(sel) = sel else {
-        let info_lines = build_new_session_lines(app);
+    let Some(sel) = app.selected_session() else {
         f.render_widget(
-            Paragraph::new(info_lines).wrap(Wrap { trim: false }),
-            right_inner,
+            Paragraph::new(build_new_session_lines(app)).wrap(Wrap { trim: false }),
+            area,
         );
         return;
     };
 
-    let inner_w = usize::from(right_inner.width).max(1);
+    let inner_w = usize::from(area.width).max(1);
     let header_lines = build_preview_header_lines(app, sel, preview, inner_w);
     let header_h = u16::try_from(header_lines.len()).unwrap_or(u16::MAX);
     let panes = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(header_h), Constraint::Min(1)])
-        .split(right_inner);
-
+        .split(area);
     f.render_widget(Paragraph::new(header_lines), panes[0]);
 
-    if let Some(err) = &preview.error {
-        f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                err.clone(),
-                Style::default().fg(Color::Red),
-            )))
-            .wrap(Wrap { trim: false }),
-            panes[1],
-        );
-        return;
-    }
-
-    if preview.entries.is_empty() {
-        f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                "(no messages yet)",
-                Style::default().fg(MUTED),
-            ))),
-            panes[1],
-        );
-        return;
-    }
-
-    let body_h = usize::from(panes[1].height).max(1);
-    let lines = build_preview_body_lines(&preview.entries, inner_w, body_h);
-    f.render_widget(Paragraph::new(lines), panes[1]);
+    let body = if let Some(err) = &preview.error {
+        Paragraph::new(Line::from(Span::styled(
+            err.clone(),
+            Style::default().fg(DANGER),
+        )))
+        .wrap(Wrap { trim: false })
+    } else if preview.entries.is_empty() {
+        Paragraph::new(Line::from(Span::styled("(no messages yet)", muted())))
+    } else {
+        let body_h = usize::from(panes[1].height).max(1);
+        Paragraph::new(build_preview_body_lines(&preview.entries, inner_w, body_h))
+    };
+    f.render_widget(body, panes[1]);
 }
 
 fn strip_xml_tags_raw(raw: &str) -> String {
@@ -1612,94 +1672,66 @@ fn strip_xml_tags(raw: &str) -> String {
         .join(" ")
 }
 
+const UNTITLED: &str = "(untitled session)";
+
 fn sanitize_session_title(raw: &str) -> String {
     let collapsed = strip_xml_tags(raw);
     if collapsed.is_empty() {
-        "(untitled session)".to_string()
+        UNTITLED.to_string()
     } else {
         collapsed
     }
 }
 
-fn build_session_list_items(app: &AppState, list_w: usize) -> Vec<ListItem<'static>> {
+fn build_session_list_items(app: &AppState, width: usize) -> Vec<ListItem<'static>> {
     let target = app.selected_agent;
-    let new_item = ListItem::new(vec![
-        Line::from(vec![
-            Span::styled(
-                "+ ",
-                Style::default()
-                    .fg(Color::Green)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!("Start new {} session", target.display_name()),
-                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::from(Span::styled(
-            "  Fresh conversation in current directory",
-            Style::default().fg(MUTED),
-        )),
-    ]);
-
     let mut items = Vec::with_capacity(app.filtered_indices.len() + 1);
-    items.push(new_item);
+    items.push(ListItem::new(Line::from(vec![
+        Span::styled("+ ", bold(ACCENT)),
+        Span::styled(
+            format!("New {} session", target.display_name()),
+            Style::default().fg(TEXT),
+        ),
+    ])));
 
     for &idx in &app.filtered_indices {
         let s = &app.all_sessions[idx];
-        let rel = format_relative_time(s.updated_at.unwrap_or(s.meta.timestamp));
-        let clean_title = sanitize_session_title(s.meta.title.as_deref().unwrap_or_default());
         let is_active = app.active_session_id.as_deref() == Some(s.meta.id.as_str());
-        let active_reserve = if is_active { 10 } else { 0 };
-        let title = truncate_str(&clean_title, list_w.saturating_sub(14 + active_reserve));
+        let active_tag = if is_active { "● " } else { "" };
+        let time = format!(
+            "{:>TIME_W$}",
+            format_relative_short(s.updated_at.unwrap_or(s.meta.timestamp))
+        );
 
-        let mut title_spans = vec![
+        // In "all dirs" scope, show which project each session belongs to.
+        let dir = if app.show_all {
+            s.meta.cwd.as_deref().map_or_else(String::new, |c| {
+                format!("{}  ", truncate_str(&project_name(c), 16))
+            })
+        } else {
+            String::new()
+        };
+
+        let clean_title = sanitize_session_title(s.meta.title.as_deref().unwrap_or_default());
+        let title_style = Style::default().fg(if clean_title == UNTITLED { MUTED } else { TEXT });
+        let fixed =
+            BADGE_W + active_tag.chars().count() + dir.chars().count() + 1 + time.chars().count();
+        let title = truncate_str(&clean_title, width.saturating_sub(fixed));
+        let gap = width
+            .saturating_sub(fixed + title.chars().count())
+            .saturating_add(1);
+
+        items.push(ListItem::new(Line::from(vec![
             Span::styled(
-                format!("{:<9} ", s.harness.short_badge()),
-                Style::default()
-                    .fg(badge_color(s.harness))
-                    .add_modifier(Modifier::BOLD),
+                format!("{:<BADGE_W$}", s.harness.short_badge()),
+                Style::default().fg(badge_color(s.harness)),
             ),
-            Span::styled(title, Style::default().fg(TEXT)),
-        ];
-        if is_active {
-            title_spans.push(Span::styled(
-                "  ● active",
-                Style::default()
-                    .fg(Color::Green)
-                    .add_modifier(Modifier::BOLD),
-            ));
-        }
-
-        let short_id: String = s.meta.id.chars().take(10).collect();
-        let (mode_tag, mode_color) = if s.harness == target {
-            ("native", Color::Green)
-        } else {
-            ("convert", Color::Cyan)
-        };
-        let prefix_meta = format!("  {rel} · ");
-        let tail_raw = if app.show_all {
-            let cwd_short = s
-                .meta
-                .cwd
-                .as_deref()
-                .map_or_else(|| "-".to_string(), compact_cwd);
-            format!(" · {short_id} · {cwd_short}")
-        } else {
-            format!(" · {short_id}")
-        };
-        let tail_budget =
-            list_w.saturating_sub(2 + prefix_meta.chars().count() + mode_tag.chars().count());
-        let tail = truncate_str(&tail_raw, tail_budget);
-
-        items.push(ListItem::new(vec![
-            Line::from(title_spans),
-            Line::from(vec![
-                Span::styled(prefix_meta, Style::default().fg(MUTED)),
-                Span::styled(mode_tag, Style::default().fg(mode_color)),
-                Span::styled(tail, Style::default().fg(MUTED)),
-            ]),
-        ]));
+            Span::styled(title, title_style),
+            Span::raw(" ".repeat(gap)),
+            Span::styled(dir, muted()),
+            Span::styled(active_tag, Style::default().fg(SUCCESS)),
+            Span::styled(time, muted()),
+        ])));
     }
 
     items
@@ -1710,125 +1742,88 @@ fn build_new_session_lines(app: &AppState) -> Vec<Line<'static>> {
     let info = app.agent_info(target);
     let bin_path = info
         .and_then(|a| a.resolved_path.as_deref())
-        .map_or_else(|| "-".to_string(), |p| p.display().to_string());
+        .map_or_else(|| "-".to_string(), |p| tilde_path(&p.display().to_string()));
     let cwd_str = app
         .repo_cwd
         .as_deref()
-        .map_or_else(|| "-".to_string(), |p| p.display().to_string());
+        .map_or_else(|| "-".to_string(), |p| tilde_path(&p.display().to_string()));
     let hint = if app.filtered_indices.is_empty() && !app.show_all {
-        "No sessions in current dir. Press Enter to start, or Tab for all dirs."
+        "No sessions in this directory. Press enter to start one, or tab to show all directories."
     } else {
-        "Press Enter to launch a fresh session, or ↓ to pick an existing session."
+        "Press enter to start a fresh session, or ↓ to pick an existing one."
     };
     vec![
+        Line::from(Span::styled(
+            format!("New {} session", target.display_name()),
+            bold(TEXT),
+        )),
+        Line::from(Span::styled("─".repeat(24), muted())),
         Line::from(vec![
-            Span::styled("Agent: ", Style::default().fg(MUTED)),
-            Span::styled(
-                target.display_name(),
-                Style::default()
-                    .fg(badge_color(target))
-                    .add_modifier(Modifier::BOLD),
-            ),
+            Span::styled("binary  ", muted()),
+            Span::styled(bin_path, Style::default().fg(SUBTEXT)),
         ]),
         Line::from(vec![
-            Span::styled("Binary: ", Style::default().fg(MUTED)),
-            Span::raw(bin_path),
-        ]),
-        Line::from(vec![
-            Span::styled("CWD: ", Style::default().fg(MUTED)),
-            Span::raw(cwd_str),
+            Span::styled("cwd     ", muted()),
+            Span::styled(cwd_str, Style::default().fg(SUBTEXT)),
         ]),
         Line::from(""),
-        Line::from(Span::styled(hint, Style::default().fg(SUBTEXT))),
+        Line::from(Span::styled(hint, muted())),
     ]
 }
 
-fn push_hint(spans: &mut Vec<Span<'static>>, key: &'static str, color: Color, desc: &'static str) {
-    if !spans.is_empty() {
-        spans.push(Span::styled("  ", Style::default().fg(MUTED)));
-    }
-    spans.push(Span::styled(
-        key,
-        Style::default().fg(color).add_modifier(Modifier::BOLD),
-    ));
-    spans.push(Span::styled(format!(" {desc}"), Style::default().fg(MUTED)));
+fn delete_confirm_line(app: &AppState, width: usize) -> Option<Line<'static>> {
+    let sess = app.all_sessions.get(app.pending_delete_index()?)?;
+    let title = sanitize_session_title(sess.meta.title.as_deref().unwrap_or_default());
+    let tail = "?  y delete · any other key cancel";
+    let head = format!("Delete {} session ", sess.harness.short_badge());
+    let budget = width.saturating_sub(head.chars().count() + tail.chars().count() + 2);
+    Some(Line::from(vec![
+        Span::styled(head, bold(DANGER)),
+        Span::styled(
+            format!("\"{}\"", truncate_str(&title, budget)),
+            Style::default().fg(TEXT),
+        ),
+        Span::styled("?  ", bold(DANGER)),
+        Span::styled("y", bold(DANGER)),
+        Span::styled(" delete · any other key cancel", muted()),
+    ]))
 }
 
 fn draw_sessions_footer(f: &mut ratatui::Frame<'_>, app: &AppState, area: Rect) {
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1), Constraint::Length(1)])
-        .split(area);
-    draw_h_divider(f, rows[0]);
-
-    if let Some(idx) = app.pending_delete_index()
-        && let Some(sess) = app.all_sessions.get(idx)
-    {
-        let title = sanitize_session_title(sess.meta.title.as_deref().unwrap_or_default());
-        let max_title = usize::from(rows[1].width).saturating_sub(48);
-        let confirm = Line::from(vec![
-            Span::styled(
-                "Alt+d",
-                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!(" again to delete [{}] ", sess.harness.short_badge()),
-                Style::default().fg(Color::Red),
-            ),
-            Span::styled(
-                format!("\"{}\"  ", truncate_str(&title, max_title)),
-                Style::default().fg(TEXT),
-            ),
-            Span::styled(
-                "Esc",
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" cancel", Style::default().fg(MUTED)),
-        ]);
-        f.render_widget(Paragraph::new(confirm), rows[1]);
-        return;
-    }
-
-    if let Some(msg) = app.status_text() {
-        f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                msg,
-                Style::default().fg(Color::Yellow),
-            ))),
-            rows[1],
-        );
-        return;
-    }
-
-    let mut spans = Vec::new();
-    if app.search_focused {
-        push_hint(&mut spans, "type", Color::Cyan, "filter");
-        push_hint(&mut spans, "Enter", TEXT, "open");
-        push_hint(&mut spans, "Esc", Color::Red, "clear/exit");
-        push_hint(&mut spans, "↑↓", Color::Cyan, "select");
+    let confirm = delete_confirm_line(app, usize::from(area.width));
+    let back_to_agents = app.origin_screen == Screen::Agents && app.active_label.is_none();
+    let exit = if app.active_label.is_some() {
+        "return"
     } else {
-        push_hint(&mut spans, "↑↓", Color::Cyan, "select");
-        push_hint(&mut spans, "Enter", TEXT, "open");
-        push_hint(&mut spans, "Alt+d×2", Color::Red, "delete");
-        push_hint(&mut spans, "/", Color::Cyan, "search");
-        push_hint(&mut spans, "Tab", Color::Cyan, "scope");
-        push_hint(&mut spans, "1-5", Color::Cyan, "target");
-        if app.origin_screen == Screen::Agents && app.active_label.is_none() {
-            push_hint(&mut spans, "Esc", Color::Yellow, "back");
-            push_hint(&mut spans, "q", Color::Red, "quit");
-        } else {
-            let exit_label = if app.active_label.is_some() {
-                "return"
-            } else {
-                "quit"
-            };
-            push_hint(&mut spans, "Esc/q", Color::Red, exit_label);
-        }
-    }
+        "quit"
+    };
 
-    f.render_widget(Paragraph::new(Line::from(spans)), rows[1]);
+    let hints: Vec<(&'static str, &'static str)> = if app.search_focused {
+        vec![
+            ("type", "filter"),
+            ("enter", "open"),
+            ("↑↓", "select"),
+            ("esc", "clear"),
+        ]
+    } else {
+        let mut hints = vec![
+            ("↑↓", "select"),
+            ("enter", "open"),
+            ("/", "filter"),
+            ("tab", "scope"),
+            ("1-5", "target"),
+            ("d", "delete"),
+        ];
+        if back_to_agents {
+            hints.extend([("esc", "back"), ("q", "quit")]);
+        } else {
+            hints.push(("esc", exit));
+        }
+        // Least important last: `hint_line` drops trailing hints on narrow terminals.
+        hints.push(("r", "refresh"));
+        hints
+    };
+    draw_footer(f, app, area, confirm, &hints);
 }
 
 fn badge_color(harness: HarnessId) -> Color {
@@ -2013,15 +2008,6 @@ mod tests {
     }
 
     #[test]
-    fn compact_cwd_keeps_short_paths_and_trims_deep_paths() {
-        assert_eq!(compact_cwd("/repo"), "/repo");
-        assert_eq!(
-            compact_cwd("/home/user/projects/SuperCode"),
-            "…/projects/SuperCode"
-        );
-    }
-
-    #[test]
     fn sanitize_session_title_strips_xml_tags_and_preserves_plain_text() {
         assert_eq!(
             sanitize_session_title("<command-message>superresume</command-message>"),
@@ -2154,24 +2140,121 @@ mod tests {
     }
 
     #[test]
-    fn alt_d_predicate_matches_only_alt_d() {
-        assert!(is_alt_d(KeyEvent::new(
-            KeyCode::Char('d'),
-            KeyModifiers::ALT
-        )));
-        assert!(is_alt_d(KeyEvent::new(
-            KeyCode::Char('D'),
-            KeyModifiers::ALT | KeyModifiers::SHIFT
-        )));
-        assert!(!is_alt_d(KeyEvent::new(
-            KeyCode::Char('d'),
+    fn project_name_keeps_only_the_last_component() {
+        assert_eq!(project_name("/repo/app"), "app");
+        assert_eq!(project_name("/repo/app/"), "app");
+        assert_eq!(project_name("relative"), "relative");
+        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+            assert_eq!(project_name(&home.to_string_lossy()), "~");
+        }
+    }
+
+    #[test]
+    fn agent_order_lists_every_agent_once_with_coming_soon_last() {
+        assert_eq!(AGENT_ORDER.len(), HarnessId::ALL.len());
+        for harness in HarnessId::ALL {
+            assert!(AGENT_ORDER.contains(&harness));
+        }
+        let first_soon = AGENT_ORDER.iter().position(|h| is_coming_soon(*h));
+        if let Some(first_soon) = first_soon {
+            assert!(AGENT_ORDER[first_soon..].iter().all(|h| is_coming_soon(*h)));
+        }
+        assert_eq!(harness_for_digit('4'), Some(HarnessId::Antigravity));
+        assert_eq!(harness_for_digit('5'), Some(HarnessId::CommandCode));
+        assert_eq!(harness_for_digit('0'), None);
+        assert_eq!(harness_for_digit('6'), None);
+    }
+
+    #[test]
+    fn banner_shrinks_then_hides_as_the_terminal_gets_smaller() {
+        assert_eq!(pick_banner(120, 20).map(<[_]>::len), Some(LOGO_LARGE.len()));
+        assert_eq!(pick_banner(120, 7).map(<[_]>::len), Some(LOGO_LARGE.len()));
+        assert_eq!(pick_banner(120, 6).map(<[_]>::len), Some(LOGO_SMALL.len()));
+        assert_eq!(pick_banner(120, 4).map(<[_]>::len), Some(LOGO_SMALL.len()));
+        assert_eq!(pick_banner(45, 20).map(<[_]>::len), Some(LOGO_SMALL.len()));
+        assert_eq!(pick_banner(120, 3), None);
+        assert_eq!(pick_banner(30, 20), None);
+    }
+
+    #[test]
+    fn coming_soon_agents_cannot_be_selected() {
+        let mut app = AppState::new(
+            Vec::new(),
+            Vec::new(),
+            DashboardConfig {
+                repo_cwd: None,
+                initial_all: false,
+                initial_screen: InitialScreen::Agents,
+                initial_agent: None,
+                policy: HandoffPolicy::default(),
+                active_label: None,
+                active_session_id: None,
+                use_alt_screen: false,
+            },
+        );
+        let before = app.selected_agent;
+        assert!(!select_target_agent(&mut app, HarnessId::CommandCode));
+        assert_eq!(app.selected_agent, before);
+        assert_eq!(
+            app.status_text(),
+            Some("Command Code support is coming soon.")
+        );
+    }
+
+    #[test]
+    fn delete_confirm_accepts_only_plain_y() {
+        assert!(is_delete_confirm(KeyEvent::new(
+            KeyCode::Char('y'),
             KeyModifiers::NONE
         )));
-        assert!(!is_alt_d(KeyEvent::new(
-            KeyCode::Char('d'),
-            KeyModifiers::ALT | KeyModifiers::CONTROL
+        assert!(is_delete_confirm(KeyEvent::new(
+            KeyCode::Char('Y'),
+            KeyModifiers::SHIFT
         )));
-        assert!(!is_alt_d(KeyEvent::new(KeyCode::Delete, KeyModifiers::ALT)));
+        assert!(!is_delete_confirm(KeyEvent::new(
+            KeyCode::Char('y'),
+            KeyModifiers::CONTROL
+        )));
+        assert!(!is_delete_confirm(KeyEvent::new(
+            KeyCode::Char('n'),
+            KeyModifiers::NONE
+        )));
+        assert!(!is_delete_confirm(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE
+        )));
+    }
+
+    #[test]
+    fn format_relative_short_uses_compact_units() {
+        let now = Utc::now();
+        assert_eq!(format_relative_short(now), "now");
+        assert_eq!(
+            format_relative_short(now - chrono::Duration::minutes(5)),
+            "5m"
+        );
+        assert_eq!(
+            format_relative_short(now - chrono::Duration::hours(3)),
+            "3h"
+        );
+        assert_eq!(format_relative_short(now - chrono::Duration::days(2)), "2d");
+    }
+
+    #[test]
+    fn hint_line_drops_hints_that_do_not_fit() {
+        let hints = [("↑↓", "select"), ("enter", "open"), ("q", "quit")];
+        let full: String = hint_line(&hints, 80)
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(full, "↑↓ select · enter open · q quit");
+        let narrow: String = hint_line(&hints, 15)
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(narrow, "↑↓ select");
     }
 
     #[test]

@@ -711,12 +711,15 @@ fn opencode_v2_filters_subagents_and_saves_direct_sqlite_with_fk() {
         INSERT INTO project VALUES ('proj_1', '/repo/app', 1000, 1000, 0, '[]');
         INSERT INTO session_v2 VALUES ('ses_root', 'proj_1', NULL, 'root', '/repo/app', '/repo/app', 'Root session', '2.4.4', NULL, NULL, 1000, 1000, NULL);
         INSERT INTO session_v2 VALUES ('ses_child', 'proj_1', 'ses_root', 'child', '/repo/app', '/repo/app', 'Subagent child', '2.4.4', NULL, NULL, 1001, 1001, NULL);
+        INSERT INTO session_v2 VALUES ('ses_empty', 'proj_1', NULL, 'empty', '/repo/app', '/repo/app', 'Never used', '2.4.4', NULL, NULL, 1002, 1002, NULL);
+        INSERT INTO session_message VALUES ('msg_root_1', 'ses_root', 'user', 1, 1000, 1000, '{}');
         ",
     )
     .unwrap();
     drop(conn);
 
     let store = OpenCodeStore::new(&db_path);
+    // Sub-agent children and sessions without any message are hidden.
     let discovered = store.discover().unwrap();
     assert_eq!(discovered.len(), 1);
     assert_eq!(discovered[0].meta.id, "ses_root");

@@ -21,6 +21,53 @@ pub struct AgentInfo {
     pub session_count_all: usize,
 }
 
+/// How the installed agent version relates to what `X-Code` has verified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compat {
+    /// Binary not found on `$PATH`.
+    NotInstalled,
+    /// Installed, but `--version` was not probed or could not be parsed.
+    Unknown,
+    /// Older than [`HarnessId::min_version`]; native read/write may break.
+    Outdated,
+    /// Between `min_version` and `verified_version` (inclusive).
+    Verified,
+    /// Newer than [`HarnessId::verified_version`]; not covered by compat checks yet.
+    Untested,
+}
+
+impl AgentInfo {
+    /// Classifies the detected version against `min_version` / `verified_version`.
+    #[must_use]
+    pub fn compat(&self) -> Compat {
+        if !self.available {
+            return Compat::NotInstalled;
+        }
+        let Some(version) = self.version.as_deref() else {
+            return Compat::Unknown;
+        };
+        match (
+            meets_min_version(version, self.min_version),
+            meets_min_version(self.verified_version, version),
+        ) {
+            (Some(false), _) => Compat::Outdated,
+            (Some(true), Some(true)) => Compat::Verified,
+            (Some(true), Some(false)) => Compat::Untested,
+            _ => Compat::Unknown,
+        }
+    }
+
+    /// Detected version reduced to `MAJOR.MINOR.PATCH` (e.g. `codex-cli 0.173.0` → `0.173.0`),
+    /// falling back to the raw `--version` line when it holds no semver triple.
+    #[must_use]
+    pub fn short_version(&self) -> Option<String> {
+        let raw = self.version.as_deref()?;
+        Some(
+            extract_semver(raw).map_or_else(|| raw.to_string(), |(a, b, c)| format!("{a}.{b}.{c}")),
+        )
+    }
+}
+
 /// Candidate executable names ordered by preference for a given harness.
 #[must_use]
 pub const fn candidate_binaries(harness: HarnessId) -> &'static [&'static str] {
@@ -358,6 +405,65 @@ mod tests {
         for harness in HarnessId::ALL {
             assert_ne!(candidate_binaries(harness), empty);
         }
+    }
+
+    fn info_with(version: Option<&str>, available: bool) -> AgentInfo {
+        AgentInfo {
+            harness: HarnessId::Codex,
+            binary: "codex".into(),
+            resolved_path: None,
+            version: version.map(str::to_string),
+            min_version: "0.149.0",
+            verified_version: "0.177.3",
+            version_ok: None,
+            available,
+            session_count_cwd: 0,
+            session_count_all: 0,
+        }
+    }
+
+    #[test]
+    fn compat_classifies_against_min_and_verified() {
+        assert_eq!(info_with(None, false).compat(), Compat::NotInstalled);
+        assert_eq!(info_with(None, true).compat(), Compat::Unknown);
+        assert_eq!(
+            info_with(Some("codex-cli 0.100.0"), true).compat(),
+            Compat::Outdated
+        );
+        assert_eq!(
+            info_with(Some("codex-cli 0.149.0"), true).compat(),
+            Compat::Verified
+        );
+        assert_eq!(
+            info_with(Some("codex-cli 0.177.3"), true).compat(),
+            Compat::Verified
+        );
+        assert_eq!(
+            info_with(Some("codex-cli 0.178.0"), true).compat(),
+            Compat::Untested
+        );
+        assert_eq!(info_with(Some("dev build"), true).compat(), Compat::Unknown);
+    }
+
+    #[test]
+    fn short_version_strips_tool_names_and_prefixes() {
+        assert_eq!(
+            info_with(Some("2.1.346 (Claude Code)"), true)
+                .short_version()
+                .as_deref(),
+            Some("2.1.346")
+        );
+        assert_eq!(
+            info_with(Some("opencode v2.4.4"), true)
+                .short_version()
+                .as_deref(),
+            Some("2.4.4")
+        );
+        assert_eq!(
+            info_with(Some("nightly"), true).short_version().as_deref(),
+            Some("nightly")
+        );
+        assert_eq!(info_with(None, true).short_version(), None);
     }
 
     #[test]

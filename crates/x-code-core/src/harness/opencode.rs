@@ -1264,6 +1264,35 @@ impl OpenCodeStore {
         }
     }
 
+    /// `WHERE` clause for `discover`: hides archived sessions, sub-agent children,
+    /// and sessions that never received a message.
+    fn discover_where_clause(
+        conn: &Connection,
+        cols: &HashSet<String>,
+        table: &str,
+        message_table: &str,
+    ) -> String {
+        let mut conditions = Vec::new();
+        if cols.contains("time_archived") {
+            conditions.push("time_archived IS NULL".to_string());
+        }
+        if cols.contains("parent_id") {
+            conditions.push("(parent_id IS NULL OR parent_id = '')".to_string());
+        }
+        if Self::table_columns(conn, message_table)
+            .is_ok_and(|message_cols| message_cols.contains("session_id"))
+        {
+            conditions.push(format!(
+                "EXISTS (SELECT 1 FROM {message_table} m WHERE m.session_id = {table}.id)"
+            ));
+        }
+        if conditions.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", conditions.join(" AND "))
+        }
+    }
+
     fn table_columns(conn: &Connection, table: &str) -> Result<HashSet<String>> {
         let sql = format!("PRAGMA table_info({table})");
         let mut stmt = conn.prepare(&sql).map_err(|source| Error::Sqlite {
@@ -2053,9 +2082,9 @@ impl SessionReader for OpenCodeStore {
             return Ok(Vec::new());
         }
         let conn = self.open_ro()?;
-        let table = match Self::detect_layout(&conn)? {
-            DbLayout::V2 => "session_v2",
-            DbLayout::V1 => "session",
+        let (table, message_table) = match Self::detect_layout(&conn)? {
+            DbLayout::V2 => ("session_v2", "session_message"),
+            DbLayout::V1 => ("session", "message"),
             DbLayout::Empty => return Ok(Vec::new()),
         };
 
@@ -2070,18 +2099,7 @@ impl SessionReader for OpenCodeStore {
         let created_col = Self::session_select_expr(&cols, "time_created");
         let updated_col = Self::session_select_expr(&cols, "time_updated");
         let model_col = Self::session_select_expr(&cols, "model");
-        let mut conditions = Vec::new();
-        if cols.contains("time_archived") {
-            conditions.push("time_archived IS NULL");
-        }
-        if cols.contains("parent_id") {
-            conditions.push("(parent_id IS NULL OR parent_id = '')");
-        }
-        let where_clause = if conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", conditions.join(" AND "))
-        };
+        let where_clause = Self::discover_where_clause(&conn, &cols, table, message_table);
         let order_clause = if cols.contains("time_created") {
             "ORDER BY time_created DESC"
         } else {

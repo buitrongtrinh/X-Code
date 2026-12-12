@@ -734,10 +734,13 @@ impl ClaudeStore {
     }
 
     fn scan_meta(path: &Path) -> Option<Meta> {
+        const SCAN_LINES: usize = 64;
         let file = File::open(path).ok()?;
         let reader = BufReader::new(file);
         let mut records = Vec::new();
-        for line in reader.lines().take(64).flatten() {
+        let mut lines_read = 0_usize;
+        for line in reader.lines().take(SCAN_LINES).flatten() {
+            lines_read += 1;
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 continue;
@@ -750,6 +753,15 @@ impl ClaudeStore {
             }
         }
         if records.is_empty() {
+            return None;
+        }
+        // Claude Code creates the transcript file before the first prompt. When the
+        // whole file fit in the scan window and holds no conversation turn, the
+        // session is empty and not worth listing.
+        let has_turn = records
+            .iter()
+            .any(|r| matches!(r.record_type.as_str(), "user" | "assistant"));
+        if !has_turn && lines_read < SCAN_LINES {
             return None;
         }
         let mut meta = extract_meta(&records);

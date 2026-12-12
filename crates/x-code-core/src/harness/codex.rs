@@ -1427,13 +1427,23 @@ impl CodexStore {
     }
 
     fn scan_meta(path: &Path, titles: &HashMap<String, String>) -> Option<Meta> {
+        const SCAN_LINES: usize = 24;
         let file = File::open(path).ok()?;
         let lines: Vec<String> = if is_zst_rollout(path) {
             let decoder = zstd::stream::read::Decoder::new(file).ok()?;
-            BufReader::new(decoder).lines().take(24).flatten().collect()
+            BufReader::new(decoder)
+                .lines()
+                .take(SCAN_LINES)
+                .flatten()
+                .collect()
         } else {
-            BufReader::new(file).lines().take(24).flatten().collect()
+            BufReader::new(file)
+                .lines()
+                .take(SCAN_LINES)
+                .flatten()
+                .collect()
         };
+        let lines_read = lines.len();
 
         let mut parsed = Vec::new();
         for line in lines {
@@ -1447,6 +1457,13 @@ impl CodexStore {
             if let Some(rec) = RolloutLine::from_value(&val) {
                 parsed.push(rec);
             }
+        }
+        // A rollout that ends after `session_meta` / `turn_context` was never used.
+        let has_turn = parsed
+            .iter()
+            .any(|r| matches!(r.item_type.as_str(), "response_item" | "event_msg"));
+        if !has_turn && lines_read < SCAN_LINES {
+            return None;
         }
         let mut meta = extract_meta(&parsed);
         if meta.id.is_empty() {
