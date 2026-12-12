@@ -1,4 +1,4 @@
-# SuperCode — Kế hoạch Triển khai (Implementation Plan)
+# X-Code — Kế hoạch Triển khai (Implementation Plan)
 
 > Tài liệu này chi tiết hóa lộ trình thực thi cho thiết kế tại [DESIGN.md](./DESIGN.md): các mốc triển khai, danh sách module/file cần xây dựng, tiêu chí hoàn thành (Definition of Done) và chiến lược kiểm thử cho bản v1 (**4 coding agents: Claude Code, Codex CLI, OpenCode, Command Code**).
 
@@ -58,13 +58,13 @@ Trước khi viết code Phase 0, cần hoàn tất 3 việc chuẩn bị:
   - `discover()` đa harness (hỗ trợ filter theo `cwd` hiện tại hoặc `--all`).
   - `resume_command(harness, id, cwd)` trả về `Command` chuẩn của từng agent.
 - [x] Triển khai CLI cơ bản (`crates/x-code-cli/src/lib.rs`, `exec.rs`):
-  - `supercode list [--from <agent>] [--all] [--json]`
-  - `supercode convert <id> --to <agent> [--keep-thinking]`
-  - `supercode continue <id> --to <agent> [--keep-thinking]` (convert + mở thẳng agent đích)
+  - `x-code list [--from <agent>] [--all] [--json]`
+  - `x-code convert <id> --to <agent> [--keep-thinking]`
+  - `x-code continue <id> --to <agent> [--keep-thinking]` (convert + mở thẳng agent đích)
 
 ### Tiêu chí hoàn thành (DoD)
 - Snapshot test `ClaudeCode <-> Codex` pass trên golden fixtures.
-- Smoke test thực tế: lấy 1 session đang làm dở của Claude Code → chạy `supercode continue <id> --to codex` → Codex mở lên giữ nguyên ngữ cảnh & trả lời tiếp không lỗi 400 (và ngược lại).
+- Smoke test thực tế: lấy 1 session đang làm dở của Claude Code → chạy `x-code continue <id> --to codex` → Codex mở lên giữ nguyên ngữ cảnh & trả lời tiếp không lỗi 400 (và ngược lại).
 
 ---
 
@@ -101,36 +101,36 @@ Trước khi viết code Phase 0, cần hoàn tất 3 việc chuẩn bị:
 - [x] Chọn session → chọn agent đích (`1`–`4`) → convert & nhảy thẳng vào phiên resume.
 
 ### 3.2. Export & Hệ thống Plugin `/superresume` (`plugins/`, `installer.rs`)
-- [x] Thêm lệnh `supercode export <id> --format markdown|json` để phục vụ chế độ kéo ngữ cảnh vào phiên đang mở.
+- [x] Thêm lệnh `x-code export <id> --format markdown|json` để phục vụ chế độ kéo ngữ cảnh vào phiên đang mở.
 - [x] Viết bộ template `/superresume` hỗ trợ cả 2 thao tác (`/superresume to <agent>` và `/superresume pull <id|latest>`) cho 4 agent:
   - `plugins/claude-code/SKILL.md` → `~/.claude/skills/superresume/SKILL.md`
   - `plugins/codex/SKILL.md` → `~/.codex/skills/superresume/SKILL.md`
   - `plugins/opencode/superresume.md` → `~/.config/opencode/commands/superresume.md`
   - `plugins/command-code/SKILL.md` → `~/.commandcode/skills/superresume/SKILL.md`
-- [x] Triển khai `supercode install [--dry-run] [--uninstall] [--only <agent>]`:
-  - Cài đặt idempotent (tự backup nếu file cũ chưa được quản lý bởi SuperCode).
+- [x] Triển khai `x-code install [--dry-run] [--uninstall] [--only <agent>]`:
+  - Cài đặt idempotent (tự backup nếu file cũ chưa được quản lý bởi X-Code).
 
 ### 3.3. Hoàn thiện & Phát hành
-- [x] Thêm `supercode completion <zsh|bash|fish>`.
+- [x] Thêm `x-code completion <zsh|bash|fish>`.
 - [x] Cấu hình GitHub Actions CI: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test --workspace`.
 - [ ] Cấu hình release workflow cross-compile single binary (Linux x86_64/arm64, macOS arm64/x86_64).
 
 ### Tiêu chí hoàn thành (DoD)
-- Chạy `supercode install` cài thành công `/superresume` vào các agent đang có trên máy.
+- Chạy `x-code install` cài thành công `/superresume` vào các agent đang có trên máy.
 - Gõ `/superresume` bên trong từng agent chạy thông cả `to <agent>` lẫn `pull`.
 - Binary release chạy độc lập không cần cài thêm runtime ngoài.
 
 ---
 
-## Phase 4 — SuperCode Universal Agent Launcher & PTY Hot-Switch
+## Phase 4 — X-Code Universal Agent Launcher & PTY Hot-Switch
 
-**Mục tiêu:** Nâng cấp thành **SuperCode** (`supercode` / `sc`) — trình khởi chạy và chuyển nóng đa agent.
+**Mục tiêu:** Nâng cấp thành **X-Code** (`x-code` / `xc`) — trình khởi chạy và chuyển nóng đa agent.
 
 ### Công việc chi tiết
-- [x] Tách binary `supercode` và alias `sc` (`src/lib.rs` + `src/bin/{supercode,sc}.rs`), hết cảnh báo Cargo manifest.
-- [x] Thêm `agents.rs`: kiểm tra song song 4 binary trên `$PATH`, đọc `--version`, đếm session (`here` / `all`), lệnh `supercode agents` / `doctor`.
+- [x] Tách binary `x-code` và alias `xc` (`src/lib.rs` + `src/bin/{x-code,xc}.rs`), hết cảnh báo Cargo manifest.
+- [x] Thêm `agents.rs`: kiểm tra song song 4 binary trên `$PATH`, đọc `--version`, đếm session (`here` / `all`), lệnh `x-code agents` / `doctor`.
 - [x] Thêm zero-duplication `LocalSession::native_resume_session()` & `open_in()` trong `x-code-core`.
-- [x] Thêm `pty.rs`: PTY supervisor (`portable-pty` + `rustix::event::poll`) hỗ trợ `supercode run <agent>` và phím tắt nóng `Ctrl+]` (`--hotkey` / `SUPERCODE_HOTKEY`), kèm `--direct` fallback.
+- [x] Thêm `pty.rs`: PTY supervisor (`portable-pty` + `rustix::event::poll`) hỗ trợ `x-code run <agent>` và phím tắt nóng `Ctrl+]` (`--hotkey` / `X_CODE_HOTKEY`), kèm `--direct` fallback.
 - [x] Nâng cấp `tui.rs` thành **Vertical Agent Launcher (`Screen::Agents`)** + **Sessions Hub (`Screen::Sessions`)**.
 
 ---

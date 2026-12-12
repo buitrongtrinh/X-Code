@@ -1,6 +1,6 @@
-# SuperCode — Architecture & Design Specification
+# X-Code — Architecture & Design Specification
 
-> **Mục tiêu:** Xây dựng **SuperCode** (`supercode` / `sc`) bằng **Rust** — Universal Coding Agent Launcher & Cross-Agent Session Hub kèm hệ thống slash-command/plugin **`/superresume`**, cho phép khởi chạy, quản lý, chuyển nóng qua PTY (`Ctrl+]`), đọc, chuyển đổi và tiếp tục (native resume) session giữa các coding agent trên máy local.
+> **Mục tiêu:** Xây dựng **X-Code** (`x-code` / `xc`) bằng **Rust** — Universal Coding Agent Launcher & Cross-Agent Session Hub kèm hệ thống slash-command/plugin **`/superresume`**, cho phép khởi chạy, quản lý, chuyển nóng qua PTY (`Ctrl+]`), đọc, chuyển đổi và tiếp tục (native resume) session giữa các coding agent trên máy local.
 
 ---
 
@@ -23,7 +23,7 @@ Phiên bản v1 tập trung **100% Native Read & Native Write** (không dùng wo
 
 ## 2. Kiến trúc tổng thể: Hub-and-Spoke qua Canonical IR
 
-Thay vì viết $4 \times 3 = 12$ bộ chuyển đổi trực tiếp giữa từng cặp agent, SuperCode dùng kiến trúc **Hub-and-Spoke** thông qua một biểu diễn trung gian chuẩn hóa (**Canonical IR — `Transcript<Common>`**). Chỉ cần **4 Readers + 4 Writers + 1 tầng Sanitizer dùng chung**.
+Thay vì viết $4 \times 3 = 12$ bộ chuyển đổi trực tiếp giữa từng cặp agent, X-Code dùng kiến trúc **Hub-and-Spoke** thông qua một biểu diễn trung gian chuẩn hóa (**Canonical IR — `Transcript<Common>`**). Chỉ cần **4 Readers + 4 Writers + 1 tầng Sanitizer dùng chung**.
 
 ```mermaid
 flowchart LR
@@ -71,7 +71,7 @@ Mọi lịch sử hội thoại từ 4 agent được chuẩn hóa về quy ư�
 
 ### 3.2. Triết lý Clean Handoff & Chuẩn hóa Tool Calls (`Tool` Enum)
 
-SuperCode theo triết lý **bàn giao công việc như giữa 2 lập trình viên**: agent đích chỉ cần biết **người dùng đã prompt gì, agent cũ trả lời gì, và đã thực hiện những chỉnh sửa/lệnh cốt lõi nào** — không mang theo suy nghĩ nội bộ (`thinking`) hay công cụ đặc thù (`MCP`, subagent, skill riêng) của agent cũ để tránh nhiễu context, lỗi API 400 và ảo giác gọi tool không tồn tại.
+X-Code theo triết lý **bàn giao công việc như giữa 2 lập trình viên**: agent đích chỉ cần biết **người dùng đã prompt gì, agent cũ trả lời gì, và đã thực hiện những chỉnh sửa/lệnh cốt lõi nào** — không mang theo suy nghĩ nội bộ (`thinking`) hay công cụ đặc thù (`MCP`, subagent, skill riêng) của agent cũ để tránh nhiễu context, lỗi API 400 và ảo giác gọi tool không tồn tại.
 
 | Thành phần | Chính sách mặc định (`HandoffPolicy`) | Ghi chú |
 | :--- | :--- | :--- |
@@ -112,27 +112,27 @@ Mọi phiên sau khi parse về `Transcript<Common>` đều đi qua `handoff::ap
 
 ## 4. Trải nghiệm người dùng (Dual UX + PTY Hot-Switch)
 
-Do một coding agent đang mở thường giữ lịch sử hội thoại trên RAM và **không thể tự hot-reload** file session mới từ ổ đĩa giữa phiên, SuperCode thiết kế trải nghiệm kép kết hợp **PTY Supervisor**:
+Do một coding agent đang mở thường giữ lịch sử hội thoại trên RAM và **không thể tự hot-reload** file session mới từ ổ đĩa giữa phiên, X-Code thiết kế trải nghiệm kép kết hợp **PTY Supervisor**:
 
-### 4.1. Ngoài Terminal — CLI, Unified Dashboard TUI & PTY Hot-Switch (`supercode` / `sc`)
+### 4.1. Ngoài Terminal — CLI, Unified Dashboard TUI & PTY Hot-Switch (`x-code` / `xc`)
 Trải nghiệm 1 bước mượt nhất để khởi chạy mới hoặc nhảy trực tiếp giữa các agent:
 
 ```bash
-supercode                                # Mở Agent Launcher (xếp dọc 1-4) + Sessions Hub (`s`/`Tab`)
-sc                                       # Alias ngắn gọn của `supercode`
-sc --all                                 # Bao gồm session toàn máy của cả 4 agent
-sc agents                                # Kiểm tra agent đã cài, version, đường dẫn, số session
-sc run claude                            # Khởi chạy nhanh agent trong PTY wrapper (có hot-switch Ctrl+])
-sc list [--from <agent>]                 # In danh sách session dạng bảng / JSON
-sc continue <id> --to <agent>            # Mở native (nếu cùng agent) hoặc Clean Handoff sang agent đích
-sc convert <id> --to <agent>             # Chỉ dịch & ghi file đích, in ra lệnh resume (không mở)
-sc install                               # Tự động cài slash-command /superresume vào cả 4 agent
+x-code                                   # Mở Agent Launcher (xếp dọc 1-4) + Sessions Hub (`s`/`Tab`)
+xc                                       # Alias ngắn gọn của `x-code`
+xc --all                                 # Bao gồm session toàn máy của cả 4 agent
+xc agents                                # Kiểm tra agent đã cài, version, đường dẫn, số session
+xc run claude                            # Khởi chạy nhanh agent trong PTY wrapper (có hot-switch Ctrl+])
+xc list [--from <agent>]                 # In danh sách session dạng bảng / JSON
+xc continue <id> --to <agent>            # Mở native (nếu cùng agent) hoặc Clean Handoff sang agent đích
+xc convert <id> --to <agent>             # Chỉ dịch & ghi file đích, in ra lệnh resume (không mở)
+xc install                               # Tự động cài slash-command /superresume vào cả 4 agent
 ```
 
-Khi mở session trên **cùng agent nguồn**, `open_in()` dùng `native_resume_session()` để resume trực tiếp (**không nhân đôi file**). Mọi agent chạy qua `sc` / `sc run` đều nằm trong PTY supervisor, cho phép bấm **`Ctrl+]`** bất cứ lúc nào để mở lại Dashboard và quay về hoặc chuyển nóng sang agent/session khác.
+Khi mở session trên **cùng agent nguồn**, `open_in()` dùng `native_resume_session()` để resume trực tiếp (**không nhân đôi file**). Mọi agent chạy qua `xc` / `xc run` đều nằm trong PTY supervisor, cho phép bấm **`Ctrl+]`** bất cứ lúc nào để mở lại Dashboard và quay về hoặc chuyển nóng sang agent/session khác.
 
 ### 4.2. Trong Coding Agent — Slash Command `/superresume`
-Chạy `supercode install` sẽ tự động sinh các thin wrapper gọi về binary `supercode` tại thư mục cấu hình của từng agent:
+Chạy `x-code install` sẽ tự động sinh các thin wrapper gọi về binary `x-code` tại thư mục cấu hình của từng agent:
 
 | Agent | Vị trí cài đặt `/superresume` |
 | :--- | :--- |
@@ -143,14 +143,14 @@ Chạy `supercode install` sẽ tự động sinh các thin wrapper gọi về b
 
 Hành vi của `/superresume` khi gõ bên trong một phiên chat đang mở:
 - `/superresume to <agent>`: Dịch phiên hiện tại sang session native mới của `<agent>` và trả về lệnh resume sẵn để người dùng mở ở terminal.
-- `/superresume pull <id|latest>`: Gọi `supercode export` trích xuất lịch sử đã chuẩn hóa từ một session của agent khác để nạp ngay vào ngữ cảnh phiên hiện tại mà không cần khởi động lại.
+- `/superresume pull <id|latest>`: Gọi `x-code export` trích xuất lịch sử đã chuẩn hóa từ một session của agent khác để nạp ngay vào ngữ cảnh phiên hiện tại mà không cần khởi động lại.
 
 ---
 
 ## 5. Cấu trúc Rust Workspace (Chốt Standalone)
 
 ```text
-SuperCode/
+X-Code/
 ├── Cargo.toml                  # Workspace manifest (strict clippy, forbid unsafe)
 ├── docs/
 │   ├── README.md               # Mục lục điều hướng tài liệu
@@ -198,4 +198,4 @@ SuperCode/
 
 1. **Standalone `x-code-core`:** Tự viết mới hoàn toàn cho 4 agent (**Claude Code, Codex CLI, OpenCode, Command Code**) để kiểm soát 100% IR, `HandoffPolicy`, và giữ dependency tối giản.
 2. **Clean Handoff mặc định & Zero-duplication same-agent:** Giữ User prompts, Assistant replies, và Core Edits/Execution (`Write`, `Edit`, `MultiEdit`, `Bash`, `Read`); loại bỏ hoàn toàn `Thinking` và `MCP/Custom/Subagent` tools; không convert thừa khi mở lại trên chính agent nguồn.
-3. **Không chạy daemon ngầm:** Hai binary `supercode` & `sc` + thin `.md` wrappers cho `/superresume` cài qua `supercode install`, hot-switch trực tiếp bằng PTY supervisor.
+3. **Không chạy daemon ngầm:** Hai binary `x-code` & `xc` + thin `.md` wrappers cho `/superresume` cài qua `x-code install`, hot-switch trực tiếp bằng PTY supervisor.

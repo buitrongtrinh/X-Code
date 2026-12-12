@@ -41,6 +41,15 @@ pub struct AntigravityToolCall {
     pub args: Map<String, Value>,
 }
 
+/// One media attachment attached to a `USER_INPUT` step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AntigravityMedia {
+    pub mime_type: String,
+    pub uri: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+}
+
 /// One JSONL record from Antigravity's `transcript.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AntigravityStep {
@@ -62,6 +71,8 @@ pub struct AntigravityStep {
     pub thinking: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<AntigravityToolCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<AntigravityMedia>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,12 +141,11 @@ impl ToCommon for Antigravity {
             let ts = step.created_at.unwrap_or(transcript.meta.timestamp);
 
             if step.source == "USER_EXPLICIT" && step.step_type == "USER_INPUT" {
-                let raw = step.content.as_deref().unwrap_or_default();
-                let prompt = extract_user_request(raw);
-                if !prompt.is_empty() {
+                let blocks = decode_user_step_blocks(step);
+                if !blocks.is_empty() {
                     messages.push(Message {
                         role: Role::User,
-                        content: vec![Block::Text { text: prompt }],
+                        content: blocks,
                         timestamp: ts,
                         model: None,
                         stop_reason: None,
@@ -221,6 +231,7 @@ impl ToCommon for Antigravity {
 
 fn push_user_steps(msg: &Message, steps: &mut Vec<AntigravityStep>, step_index: &mut usize) {
     let mut text_parts = Vec::new();
+    let mut media = Vec::new();
     for block in &msg.content {
         match block {
             Block::ToolResult { content, .. } => {
@@ -234,6 +245,7 @@ fn push_user_steps(msg: &Message, steps: &mut Vec<AntigravityStep>, step_index: 
                     content: Some(content.as_text()),
                     thinking: None,
                     tool_calls: Vec::new(),
+                    media: Vec::new(),
                     cwd: None,
                     session_id: None,
                     title: None,
@@ -243,11 +255,20 @@ fn push_user_steps(msg: &Message, steps: &mut Vec<AntigravityStep>, step_index: 
             Block::Text { text } if !text.trim().is_empty() => {
                 text_parts.push(text.clone());
             }
+            Block::Image { media_type, data } => {
+                media.push(AntigravityMedia {
+                    mime_type: media_type.clone(),
+                    uri: String::new(),
+                    data: Some(data.clone()),
+                });
+            }
             _ => {}
         }
     }
-    if !text_parts.is_empty() {
+    if !text_parts.is_empty() || !media.is_empty() {
         let joined = text_parts.join("\n\n");
+        let content =
+            (!joined.is_empty()).then(|| format!("<USER_REQUEST>\n{joined}\n</USER_REQUEST>"));
         steps.push(AntigravityStep {
             step_index: *step_index,
             source: "USER_EXPLICIT".to_string(),
@@ -255,9 +276,10 @@ fn push_user_steps(msg: &Message, steps: &mut Vec<AntigravityStep>, step_index: 
             status: Some("DONE".to_string()),
             created_at: Some(msg.timestamp),
             model: None,
-            content: Some(format!("<USER_REQUEST>\n{joined}\n</USER_REQUEST>")),
+            content,
             thinking: None,
             tool_calls: Vec::new(),
+            media,
             cwd: None,
             session_id: None,
             title: None,
@@ -303,6 +325,7 @@ fn push_assistant_steps(
             content: (!text_parts.is_empty()).then(|| text_parts.join("\n\n")),
             thinking: (!thinking_parts.is_empty()).then(|| thinking_parts.join("\n\n")),
             tool_calls,
+            media: Vec::new(),
             cwd: None,
             session_id: None,
             title: None,
@@ -340,6 +363,32 @@ impl FromCommon for Antigravity {
         meta.source_harness = Some(HarnessId::Antigravity);
         Ok(Transcript::new(meta, steps))
     }
+}
+
+fn decode_user_step_blocks(step: &AntigravityStep) -> Vec<Block> {
+    let raw = step.content.as_deref().unwrap_or_default();
+    let prompt = extract_user_request(raw);
+    let mut blocks = Vec::new();
+    if !prompt.is_empty() {
+        blocks.push(Block::Text { text: prompt });
+    }
+    for m in &step.media {
+        let data = m.data.clone().or_else(|| {
+            let uri = m.uri.trim();
+            if uri.is_empty() {
+                return None;
+            }
+            let bytes = std::fs::read(Path::new(uri)).ok()?;
+            Some(base64_encode(&bytes))
+        });
+        if let Some(data) = data {
+            blocks.push(Block::Image {
+                media_type: m.mime_type.clone(),
+                data,
+            });
+        }
+    }
+    blocks
 }
 
 fn extract_user_request(raw: &str) -> String {
@@ -388,6 +437,35 @@ fn decode_agy_edits(val: &Value) -> Option<Vec<EditOp>> {
         });
     }
     (!ops.is_empty()).then_some(ops)
+}
+
+fn decode_agy_todo_items(args: &Map<String, Value>) -> Vec<crate::ir::TodoItem> {
+    args.get("steps")
+        .or_else(|| args.get("todos"))
+        .and_then(|v| match v {
+            Value::Array(arr) => Some(arr.clone()),
+            Value::String(s) => {
+                let text = serde_json::from_str::<String>(s).unwrap_or_else(|_| s.clone());
+                serde_json::from_str::<Vec<Value>>(&text).ok()
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| {
+            let content = item
+                .get("title")
+                .or_else(|| item.get("content"))
+                .or_else(|| item.get("step"))
+                .and_then(Value::as_str)?
+                .to_string();
+            let status = item
+                .get("status")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            Some(crate::ir::TodoItem { content, status })
+        })
+        .collect()
 }
 
 fn map_agy_tool(name: &str, args: &Map<String, Value>) -> Tool {
@@ -447,6 +525,24 @@ fn map_agy_tool(name: &str, args: &Map<String, Value>) -> Tool {
                 replace_all: false,
             }
         }
+        "search_web" | "web_search" => Tool::WebSearch {
+            query: args
+                .get("query")
+                .or_else(|| args.get("q"))
+                .and_then(decode_agy_arg_str)
+                .unwrap_or_default(),
+        },
+        "read_url_content" | "web_fetch" => Tool::WebFetch {
+            url: args
+                .get("Url")
+                .or_else(|| args.get("url"))
+                .and_then(decode_agy_arg_str)
+                .unwrap_or_default(),
+            prompt: args.get("prompt").and_then(decode_agy_arg_str),
+        },
+        "update_steps" | "update_plan" => Tool::Todo {
+            items: decode_agy_todo_items(args),
+        },
         _ => Tool::Other {
             name: name.to_string(),
             input: Value::Object(args.clone()),
@@ -456,6 +552,21 @@ fn map_agy_tool(name: &str, args: &Map<String, Value>) -> Tool {
 
 fn encode_agy_str(s: &str) -> Value {
     Value::String(serde_json::to_string(s).unwrap_or_else(|_| s.to_string()))
+}
+
+fn encode_agy_todo_steps(items: &[crate::ir::TodoItem]) -> Value {
+    let steps: Vec<Value> = items
+        .iter()
+        .map(|item| {
+            let mut obj = Map::new();
+            obj.insert("title".into(), Value::String(item.content.clone()));
+            if let Some(st) = &item.status {
+                obj.insert("status".into(), Value::String(st.clone()));
+            }
+            Value::Object(obj)
+        })
+        .collect();
+    Value::Array(steps)
 }
 
 fn encode_agy_tool(tool: &Tool) -> AntigravityToolCall {
@@ -520,6 +631,30 @@ fn encode_agy_tool(tool: &Tool) -> AntigravityToolCall {
             args.insert("files".into(), json!(files));
             AntigravityToolCall {
                 name: "apply_patch".to_string(),
+                args,
+            }
+        }
+        Tool::WebSearch { query } => {
+            args.insert("query".into(), encode_agy_str(query));
+            AntigravityToolCall {
+                name: "search_web".to_string(),
+                args,
+            }
+        }
+        Tool::WebFetch { url, prompt } => {
+            args.insert("Url".into(), encode_agy_str(url));
+            if let Some(p) = prompt {
+                args.insert("prompt".into(), encode_agy_str(p));
+            }
+            AntigravityToolCall {
+                name: "read_url_content".to_string(),
+                args,
+            }
+        }
+        Tool::Todo { items } => {
+            args.insert("steps".into(), encode_agy_todo_steps(items));
+            AntigravityToolCall {
+                name: "update_steps".to_string(),
                 args,
             }
         }
@@ -594,7 +729,12 @@ impl AntigravityStore {
         } else {
             encode_file_uri(cwd)
         };
-        let db_steps = build_db_steps(common, cwd);
+        let upload_dir = self
+            .root
+            .join("brain")
+            .join(&cascade_id)
+            .join(".user_uploaded");
+        let db_steps = build_db_steps(common, cwd, &upload_dir)?;
 
         let created_at = db_steps
             .first()
@@ -664,7 +804,7 @@ impl AntigravityStore {
             raw_summary: &raw_summary,
         })?;
 
-        self.write_transcript_jsonl(common, native_steps, &cascade_id, &title)?;
+        self.write_transcript_jsonl(common, native_steps, &db_steps, &cascade_id, &title)?;
 
         Ok(Saved {
             id: cascade_id,
@@ -676,6 +816,7 @@ impl AntigravityStore {
         &self,
         common: &Transcript<Common>,
         native_steps: Option<&Transcript<Antigravity>>,
+        db_steps: &[DbStep],
         cascade_id: &str,
         title: &str,
     ) -> Result<()> {
@@ -684,6 +825,24 @@ impl AntigravityStore {
         } else {
             Antigravity::from_common(common)?
         };
+        let mut db_media_iter = db_steps.iter().filter_map(|s| match s {
+            DbStep::UserInput { media, .. } => Some(media.as_slice()),
+            _ => None,
+        });
+        for step in &mut prepared_steps.body {
+            if step.source == "USER_EXPLICIT" && step.step_type == "USER_INPUT" {
+                if let Some(db_media) = db_media_iter.next() {
+                    for (m, dm) in step.media.iter_mut().zip(db_media.iter()) {
+                        m.uri.clone_from(&dm.uri);
+                        m.data = None;
+                    }
+                } else {
+                    for m in &mut step.media {
+                        m.data = None;
+                    }
+                }
+            }
+        }
         prepared_steps.meta.id = cascade_id.to_string();
         if let Some(first) = prepared_steps.body.first_mut() {
             first.session_id = Some(cascade_id.to_string());
@@ -896,9 +1055,17 @@ struct DbToolCall {
     tool: Tool,
 }
 
+#[derive(Clone)]
+struct DbMedia {
+    mime_type: String,
+    uri: String,
+    bytes: Vec<u8>,
+}
+
 enum DbStep {
     UserInput {
         text: String,
+        media: Vec<DbMedia>,
         timestamp: DateTime<Utc>,
         turn_id: String,
     },
@@ -1160,6 +1327,10 @@ fn build_db_tool_call(id: &str, tool: &Tool, cwd: &str) -> DbToolCall {
             ];
             ("run_command".to_string(), args_json, arg_pairs)
         }
+        Tool::WebSearch { .. } | Tool::WebFetch { .. } | Tool::Todo { .. } => {
+            let (name, input) = tool.to_claude_shape();
+            build_other_tool_parts(&name, &input)
+        }
         Tool::Other { name, input } => build_other_tool_parts(name, input),
     };
 
@@ -1172,7 +1343,121 @@ fn build_db_tool_call(id: &str, tool: &Tool, cwd: &str) -> DbToolCall {
     }
 }
 
-fn build_db_steps(common: &Transcript<Common>, cwd: &str) -> Vec<DbStep> {
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = chunk.get(1).copied().map_or(0, u32::from);
+        let b2 = chunk.get(2).copied().map_or(0, u32::from);
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(char::from(TABLE[((n >> 18) & 0x3f) as usize]));
+        out.push(char::from(TABLE[((n >> 12) & 0x3f) as usize]));
+        if chunk.len() > 1 {
+            out.push(char::from(TABLE[((n >> 6) & 0x3f) as usize]));
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(char::from(TABLE[(n & 0x3f) as usize]));
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u32> {
+        match b {
+            b'A'..=b'Z' => Some(u32::from(b - b'A')),
+            b'a'..=b'z' => Some(u32::from(b - b'a' + 26)),
+            b'0'..=b'9' => Some(u32::from(b - b'0' + 52)),
+            b'+' | b'-' => Some(62),
+            b'/' | b'_' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.is_empty() || !clean.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    let (chunks, _) = clean.as_chunks::<4>();
+    for chunk in chunks {
+        let c0 = val(chunk[0])?;
+        let c1 = val(chunk[1])?;
+        let c2 = if chunk[2] == b'=' { 0 } else { val(chunk[2])? };
+        let c3 = if chunk[3] == b'=' { 0 } else { val(chunk[3])? };
+        let combined = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+        out.push(u8::try_from((combined >> 16) & 0xff).ok()?);
+        if chunk[2] != b'=' {
+            out.push(u8::try_from((combined >> 8) & 0xff).ok()?);
+        }
+        if chunk[3] != b'=' {
+            out.push(u8::try_from(combined & 0xff).ok()?);
+        }
+    }
+    Some(out)
+}
+
+fn mime_to_ext(mime: &str) -> &'static str {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "bin",
+    }
+}
+
+fn push_user_db_step(
+    msg: &Message,
+    upload_dir: &Path,
+    img_seq: &mut usize,
+    steps: &mut Vec<DbStep>,
+) -> Result<()> {
+    let mut text_parts = Vec::new();
+    let mut media = Vec::new();
+    for block in &msg.content {
+        match block {
+            Block::Text { text } if !text.trim().is_empty() => {
+                text_parts.push(text.trim().to_string());
+            }
+            Block::Image { media_type, data } => {
+                if let Some(bytes) = base64_decode(data) {
+                    let ts_ms = msg.timestamp.timestamp_millis().max(0);
+                    let ext = mime_to_ext(media_type);
+                    let filename = format!("uploaded_media_{ts_ms}_{img_seq}.{ext}");
+                    *img_seq += 1;
+                    let path = upload_dir.join(filename);
+                    atomic_write(&path, &bytes)?;
+                    media.push(DbMedia {
+                        mime_type: media_type.clone(),
+                        uri: path.display().to_string(),
+                        bytes,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    if !text_parts.is_empty() || !media.is_empty() {
+        steps.push(DbStep::UserInput {
+            text: text_parts.join("\n\n"),
+            media,
+            timestamp: msg.timestamp,
+            turn_id: Uuid::new_v4().to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn build_db_steps(
+    common: &Transcript<Common>,
+    cwd: &str,
+    upload_dir: &Path,
+) -> Result<Vec<DbStep>> {
     let mut tool_results: HashMap<String, (String, bool)> = HashMap::new();
     for msg in &common.body {
         for block in &msg.content {
@@ -1189,25 +1474,10 @@ fn build_db_steps(common: &Transcript<Common>, cwd: &str) -> Vec<DbStep> {
     }
 
     let mut steps: Vec<DbStep> = Vec::new();
+    let mut img_seq = 0usize;
     for msg in &common.body {
         match msg.role {
-            Role::User => {
-                let mut text_parts = Vec::new();
-                for block in &msg.content {
-                    if let Block::Text { text } = block
-                        && !text.trim().is_empty()
-                    {
-                        text_parts.push(text.trim().to_string());
-                    }
-                }
-                if !text_parts.is_empty() {
-                    steps.push(DbStep::UserInput {
-                        text: text_parts.join("\n\n"),
-                        timestamp: msg.timestamp,
-                        turn_id: Uuid::new_v4().to_string(),
-                    });
-                }
-            }
+            Role::User => push_user_db_step(msg, upload_dir, &mut img_seq, &mut steps)?,
             Role::Assistant => {
                 let mut text_parts = Vec::new();
                 let mut calls: Vec<(String, DbToolCall)> = Vec::new();
@@ -1252,11 +1522,12 @@ fn build_db_steps(common: &Transcript<Common>, cwd: &str) -> Vec<DbStep> {
     if steps.is_empty() {
         steps.push(DbStep::UserInput {
             text: "Resumed session".to_string(),
+            media: Vec::new(),
             timestamp: common.meta.timestamp,
             turn_id: Uuid::new_v4().to_string(),
         });
     }
-    steps
+    Ok(steps)
 }
 
 fn truncate_chars(raw: &str, max_chars: usize) -> String {
@@ -1397,7 +1668,12 @@ fn encode_step_metadata(input: &StepMetaInput<'_>) -> Vec<u8> {
     w.into_bytes()
 }
 
-fn encode_user_input_step(meta_bytes: &[u8], text: &str, cwd_uri: &str) -> Vec<u8> {
+fn encode_user_input_step(
+    meta_bytes: &[u8],
+    text: &str,
+    cwd_uri: &str,
+    media: &[DbMedia],
+) -> Vec<u8> {
     let mut w = PbWriter::new();
     w.write_uint(1, 14);
     w.write_uint(4, 3);
@@ -1411,6 +1687,14 @@ fn encode_user_input_step(meta_bytes: &[u8], text: &str, cwd_uri: &str) -> Vec<u
     let mut f19 = PbWriter::new();
     f19.write_str(2, text);
     f19.write_bytes(3, &f3.into_bytes());
+    for m in media {
+        let mut f9 = PbWriter::new();
+        f9.write_str(1, &m.mime_type);
+        f9.write_bytes(2, &m.bytes);
+        f9.write_str(4, "clipboard");
+        f9.write_str(5, &m.uri);
+        f19.write_bytes(9, &f9.into_bytes());
+    }
     f19.write_bytes(12, &f12.into_bytes());
 
     w.write_bytes(19, &f19.into_bytes());
@@ -1676,6 +1960,19 @@ fn encode_tool_display_and_any(
         Tool::Bash { command, workdir } => {
             encode_bash_display_and_any(command, workdir.as_deref(), output, is_error, cwd)
         }
+        Tool::WebSearch { .. } | Tool::WebFetch { .. } | Tool::Todo { .. } => {
+            let (name, _) = tool.to_claude_shape();
+            let mut f9 = PbWriter::new();
+            f9.write_str(1, &name);
+
+            let mut f3 = PbWriter::new();
+            f3.write_str(5, "Ran");
+            f3.write_str(6, "build");
+            f3.write_str(7, "tools");
+            f3.write_bytes(9, &f9.into_bytes());
+
+            (f3.into_bytes(), None)
+        }
         Tool::Other { name, .. } => {
             let mut f9 = PbWriter::new();
             f9.write_str(1, name);
@@ -1763,6 +2060,7 @@ fn encode_db_step_row(
     match step {
         DbStep::UserInput {
             text,
+            media,
             timestamp,
             turn_id,
         } => {
@@ -1776,7 +2074,7 @@ fn encode_db_step_row(
                 tool_call_bytes: None,
                 is_generic: false,
             });
-            let payload = encode_user_input_step(&meta, text, input.cwd_uri);
+            let payload = encode_user_input_step(&meta, text, input.cwd_uri, media);
             (14i64, meta, payload)
         }
         DbStep::PlannerResponse {
@@ -2186,6 +2484,98 @@ mod tests {
         assert!(contains_bytes(generic_payloads[3], b"run_command"));
         assert!(contains_bytes(generic_payloads[3], b"Ran"));
         assert!(contains_bytes(generic_payloads[3], b"RunCommand"));
+
+        Ok(())
+    }
+
+    #[test]
+    fn base64_roundtrip_works() {
+        let raw = b"\x89PNG\r\n\x1a\nhello-image";
+        let encoded = base64_encode(raw);
+        let decoded = base64_decode(&encoded);
+        assert_eq!(decoded.as_deref(), Some(raw.as_slice()));
+    }
+
+    #[test]
+    fn save_and_load_common_preserves_images_natively()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let store = AntigravityStore::new(dir.path());
+        let ts = Utc::now();
+        let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        let b64 = base64_encode(png_bytes);
+
+        let common = Transcript::new(
+            Meta {
+                id: "ses-img-1".to_string(),
+                source_harness: Some(HarnessId::ClaudeCode),
+                timestamp: ts,
+                cwd: Some("/tmp/repo".to_string()),
+                git_branch: None,
+                title: Some("Image Handoff".to_string()),
+                model: None,
+                cli_version: None,
+            },
+            vec![Message {
+                role: Role::User,
+                content: vec![
+                    Block::Text {
+                        text: "Check this screenshot".to_string(),
+                    },
+                    Block::Image {
+                        media_type: "image/png".to_string(),
+                        data: b64.clone(),
+                    },
+                ],
+                timestamp: ts,
+                model: None,
+                stop_reason: None,
+            }],
+        );
+
+        let saved = store.save_common(&common)?;
+        let conn = Connection::open(&saved.reference)?;
+        let payload: Vec<u8> =
+            conn.query_row("SELECT step_payload FROM steps WHERE idx = 0", [], |r| {
+                r.get(0)
+            })?;
+        assert!(contains_bytes(&payload, b"image/png"));
+        assert!(contains_bytes(&payload, b"clipboard"));
+        assert!(contains_bytes(&payload, png_bytes));
+
+        let upload_dir = dir
+            .path()
+            .join("brain")
+            .join(&saved.id)
+            .join(".user_uploaded");
+        let uploaded_files: Vec<PathBuf> = std::fs::read_dir(&upload_dir)?
+            .filter_map(std::result::Result::ok)
+            .map(|e| e.path())
+            .collect();
+        assert_eq!(uploaded_files.len(), 1);
+        assert_eq!(std::fs::read(&uploaded_files[0])?, png_bytes);
+
+        let transcript_path = dir
+            .path()
+            .join("brain")
+            .join(&saved.id)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        let reloaded = store.load_common(&transcript_path)?;
+        assert_eq!(reloaded.body.len(), 1);
+        assert_eq!(
+            reloaded.body[0].content,
+            vec![
+                Block::Text {
+                    text: "Check this screenshot".to_string(),
+                },
+                Block::Image {
+                    media_type: "image/png".to_string(),
+                    data: b64,
+                },
+            ]
+        );
 
         Ok(())
     }

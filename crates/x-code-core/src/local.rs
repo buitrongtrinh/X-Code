@@ -560,6 +560,9 @@ fn format_tool_summary(tool: &Tool) -> String {
         }
         Tool::Bash { command, .. } => format!("- **Bash** `{command}`\n"),
         Tool::Read { file_path, .. } => format!("- **Read** `{file_path}`\n"),
+        Tool::WebSearch { query } => format!("- **WebSearch** `{query}`\n"),
+        Tool::WebFetch { url, .. } => format!("- **WebFetch** `{url}`\n"),
+        Tool::Todo { items } => format!("- **Todo** ({} items)\n", items.len()),
         Tool::Other { name, .. } => format!("- **Tool** `{name}`\n"),
     }
 }

@@ -8,7 +8,7 @@
 ## 1. Vị trí lưu trữ & Phát hiện (Discovery)
 
 - **Thư mục rollout**: `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl` (mặc định `~/.codex/sessions/...`).
-- **Rollout cũ & Archived**: File cũ hơn 7 ngày được nén thành `.jsonl.zst` (SuperCode tự giải nén qua `zstd` khi đọc), đồng thời quét thêm `$CODEX_HOME/archived_sessions/`.
+- **Rollout cũ & Archived**: File cũ hơn 7 ngày được nén thành `.jsonl.zst` (X-Code tự giải nén qua `zstd` khi đọc), đồng thời quét thêm `$CODEX_HOME/archived_sessions/`.
 - **Index tiêu đề & SQLite state**:
   - `$CODEX_HOME/session_index.jsonl` lưu tiêu đề của các session.
   - `$CODEX_HOME/state_5.sqlite` (bảng `threads`) lưu index metadata (`id`, `rollout_path`, `cwd`, `title`, `history_mode`, `sandbox_policy`, `model_provider`, ...).
@@ -67,7 +67,7 @@ Codex CLI lưu session theo mạch thẳng (không phải cây DAG). Mỗi dòng
 
 - **`ToCommon`**:
   - Bỏ qua các user text chứa `<environment_context>...</environment_context>` hệ thống chèn sẵn.
-  - Chống trùng output lệnh shell: nếu một `call_id` có `event_msg` (`exec_command_end`), SuperCode dùng kết quả đó và bỏ qua `function_call_output` trùng `call_id`.
+  - Chống trùng output lệnh shell: nếu một `call_id` có `event_msg` (`exec_command_end`), X-Code dùng kết quả đó và bỏ qua `function_call_output` trùng `call_id`.
   - `custom_tool_call` với `name == "apply_patch"` được parse qua `parse_apply_patch` thành `Tool::Patch` / `Write` / `Edit`.
   - `custom_tool_call` với `name == "exec"` được parse qua `parse_codex_exec_js`:
     - Lời gọi đơn lẻ `tools.exec_command({...})` → chuẩn hóa thành `Tool::Bash` (hoặc core tool tương ứng).

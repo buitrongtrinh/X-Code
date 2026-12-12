@@ -1016,6 +1016,16 @@ fn to_opencode_tool(tool: &Tool) -> (String, Value) {
             }
             ("read".into(), Value::Object(obj))
         }
+        Tool::WebSearch { query } => ("websearch".into(), json!({ "query": query })),
+        Tool::WebFetch { url, prompt } => {
+            let mut obj = Map::new();
+            obj.insert("url".into(), Value::String(url.clone()));
+            if let Some(p) = prompt {
+                obj.insert("prompt".into(), Value::String(p.clone()));
+            }
+            ("webfetch".into(), Value::Object(obj))
+        }
+        Tool::Todo { items } => ("todowrite".into(), json!({ "todos": items })),
         Tool::Other { name, input } => {
             let obj_in = if input.is_object() {
                 input.clone()

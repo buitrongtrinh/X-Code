@@ -162,6 +162,12 @@ struct PolicyFlags {
     /// Strip `Read` tool calls as well, keeping only file edits (`Write`/`Edit`/`Patch`) and `Bash`.
     #[arg(long)]
     edits_only: bool,
+    /// Strip `WebSearch` and `WebFetch` tool calls.
+    #[arg(long)]
+    no_web_tools: bool,
+    /// Strip `Todo` / plan checklist tool calls.
+    #[arg(long)]
+    no_todo_tools: bool,
 }
 
 impl PolicyFlags {
@@ -170,6 +176,8 @@ impl PolicyFlags {
             keep_thinking: self.keep_thinking,
             keep_non_core_tools: self.keep_non_core_tools,
             keep_read_tools: !self.edits_only,
+            keep_web_tools: !self.no_web_tools,
+            keep_todo_tools: !self.no_todo_tools,
             repair_orphan_tool_uses: true,
             merge_adjacent_roles: true,
         }

@@ -26,6 +26,10 @@ pub struct HandoffPolicy {
     pub keep_non_core_tools: bool,
     /// Keep `Tool::Read` calls alongside edits and shell execution (default: `true`).
     pub keep_read_tools: bool,
+    /// Keep `Tool::WebSearch` and `Tool::WebFetch` calls (default: `true`).
+    pub keep_web_tools: bool,
+    /// Keep `Tool::Todo` calls (default: `true`).
+    pub keep_todo_tools: bool,
     /// Insert synthetic `[interrupted]` results for unanswered `ToolUse` calls (default: `true`).
     pub repair_orphan_tool_uses: bool,
     /// Merge consecutive turns that end up with the same [`Role`] after filtering (default: `true`).
@@ -47,6 +51,8 @@ impl HandoffPolicy {
             keep_thinking: false,
             keep_non_core_tools: false,
             keep_read_tools: true,
+            keep_web_tools: true,
+            keep_todo_tools: true,
             repair_orphan_tool_uses: true,
             merge_adjacent_roles: true,
         }
@@ -62,6 +68,8 @@ impl HandoffPolicy {
             | Tool::Patch { .. }
             | Tool::Bash { .. } => true,
             Tool::Read { .. } => self.keep_read_tools,
+            Tool::WebSearch { .. } | Tool::WebFetch { .. } => self.keep_web_tools,
+            Tool::Todo { .. } => self.keep_todo_tools,
             Tool::Other { .. } => self.keep_non_core_tools,
         }
     }
