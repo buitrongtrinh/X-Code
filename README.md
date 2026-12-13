@@ -41,13 +41,21 @@ All cross-agent conversions are **non-destructive**: X-Code (`x-code` / `xc`) al
 
 ## Install
 
-Prebuilt binaries for Linux and macOS (x86_64 / arm64):
+Prebuilt binaries for Linux, macOS (`x86_64` / `arm64`), and Windows (`x86_64`):
+
+**Linux, macOS, and Windows (Git Bash):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/buitrongtrinh/X-Code/main/install.sh | sh
 ```
 
-This installs `x-code` and `xc` into `~/.local/bin` after verifying the SHA-256 checksum.
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/buitrongtrinh/X-Code/main/install.ps1 | iex
+```
+
+This installs `x-code` and `xc` into `~/.local/bin` (or `%LOCALAPPDATA%\x-code\bin` on PowerShell) after verifying the SHA-256 checksum.
 Options (environment variables): `XC_VERSION=v0.1.0` pins a release, `XC_INSTALL_DIR=/usr/local/bin` changes the target directory.
 Run the same command again to upgrade. Archives are also available on the [Releases](https://github.com/buitrongtrinh/X-Code/releases) page.
 
@@ -79,7 +87,7 @@ Inside the Dashboard:
   - `1`–`5` switches the target agent (`Claude Code`, `Codex CLI`, `OpenCode`, `Antigravity`; `Command Code` is coming soon)
   - `/` focuses fuzzy search (`nucleo-matcher`)
   - `Tab` toggles **Current Dir** vs **All Directories**
-  - `d` then `y` deletes the selected session (any other key cancels)
+  - `d` / `Del` then `y` deletes the selected session (any other key cancels)
   - `r` refreshes installed agents and local sessions
   - `Enter` opens/converts the selected session in the target agent (`native` vs `convert`) or launches a fresh session
   - `Esc`/`q` returns to the active agent or Launcher (`Ctrl+Q` terminates the supervisor)

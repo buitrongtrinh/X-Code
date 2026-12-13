@@ -45,6 +45,8 @@ jobs:
             os: macos-latest
           - target: aarch64-apple-darwin
             os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -59,11 +61,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build
         run: cargo build --release --locked -p x-code-cli --target ${{ matrix.target }}
-      - name: Smoke test
+      - name: Smoke test (Unix)
         # x86_64 macOS is cross-built on an arm64 runner, so it cannot be executed here.
-        if: matrix.target != 'x86_64-apple-darwin'
+        if: matrix.target != 'x86_64-apple-darwin' && runner.os != 'Windows'
         run: ./target/${{ matrix.target }}/release/x-code --version
-      - name: Package
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        run: ./target/${{ matrix.target }}/release/x-code.exe --version
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
         run: |
           name="x-code-${{ matrix.target }}"
           mkdir -p "dist/$name"
@@ -71,11 +77,22 @@ jobs:
           cp README.md LICENSE "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "x-code-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/x-code.exe", "target/${{ matrix.target }}/release/xc.exe", "README.md", "LICENSE" "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          $hash = (Get-FileHash -Path "dist/$name.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$PWD/dist/$name.zip.sha256", "$hash  $name.zip`n")
       - uses: actions/upload-artifact@v4
         with:
           name: x-code-${{ matrix.target }}
           path: |
             dist/*.tar.gz
+            dist/*.zip
             dist/*.sha256
 
   publish:
@@ -93,6 +110,7 @@ jobs:
         run: |
           cat dist/*.sha256 > dist/SHA256SUMS
           cp install.sh dist/install.sh
+          cp install.ps1 dist/install.ps1
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "X-Code $GITHUB_REF_NAME" \
             --generate-notes \

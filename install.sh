@@ -18,7 +18,6 @@ die() { say "error: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "'$1' is required"; }
 
 need uname
-need tar
 need mkdir
 if command -v curl >/dev/null 2>&1; then
     fetch() { curl -fsSL "$1" -o "$2"; }
@@ -29,8 +28,9 @@ else
 fi
 
 case "$(uname -s)" in
-    Linux) os="unknown-linux-musl" ;;
-    Darwin) os="apple-darwin" ;;
+    Linux) os="unknown-linux-musl"; ext="tar.gz"; bin_ext="" ;;
+    Darwin) os="apple-darwin"; ext="tar.gz"; bin_ext="" ;;
+    MINGW* | MSYS* | CYGWIN*) os="pc-windows-msvc"; ext="zip"; bin_ext=".exe" ;;
     *) die "unsupported OS: $(uname -s) (build from source: cargo install --path crates/x-code-cli)" ;;
 esac
 case "$(uname -m)" in
@@ -45,7 +45,7 @@ if [ "$os" = "apple-darwin" ] && [ "$arch" = "x86_64" ] \
 fi
 
 target="$arch-$os"
-asset="x-code-$target.tar.gz"
+asset="x-code-$target.$ext"
 if [ -n "${XC_BASE_URL:-}" ]; then
     base="$XC_BASE_URL"
 elif [ "$VERSION" = "latest" ]; then
@@ -71,16 +71,28 @@ else
 fi
 [ "$expected" = "$actual" ] || die "checksum mismatch for $asset"
 
-tar -xzf "$tmp/$asset" -C "$tmp"
+if [ "$ext" = "tar.gz" ]; then
+    need tar
+    tar -xzf "$tmp/$asset" -C "$tmp"
+elif command -v unzip >/dev/null 2>&1; then
+    unzip -q "$tmp/$asset" -d "$tmp"
+elif command -v powershell.exe >/dev/null 2>&1; then
+    win_zip="$(cygpath -w "$tmp/$asset")"
+    win_tmp="$(cygpath -w "$tmp")"
+    powershell.exe -NoProfile -Command "Expand-Archive -Force -LiteralPath '$win_zip' -DestinationPath '$win_tmp'"
+else
+    die "'unzip' or 'powershell.exe' is required to extract $asset"
+fi
+
 mkdir -p "$INSTALL_DIR"
 for bin in x-code xc; do
     # Install via a temp file + rename so a running `x-code` is not corrupted.
-    cp "$tmp/x-code-$target/$bin" "$INSTALL_DIR/.$bin.new"
-    chmod 755 "$INSTALL_DIR/.$bin.new"
-    mv -f "$INSTALL_DIR/.$bin.new" "$INSTALL_DIR/$bin"
+    cp "$tmp/x-code-$target/$bin$bin_ext" "$INSTALL_DIR/.$bin$bin_ext.new"
+    chmod 755 "$INSTALL_DIR/.$bin$bin_ext.new"
+    mv -f "$INSTALL_DIR/.$bin$bin_ext.new" "$INSTALL_DIR/$bin$bin_ext"
 done
 
-say "installed $("$INSTALL_DIR/x-code" --version) to $INSTALL_DIR"
+say "installed $("$INSTALL_DIR/x-code$bin_ext" --version) to $INSTALL_DIR"
 case ":$PATH:" in
     *":$INSTALL_DIR:"*) ;;
     *) say "note: $INSTALL_DIR is not on your PATH; add this to your shell profile:"
