@@ -678,7 +678,7 @@ fn handle_sessions_key(app: &mut AppState, key: KeyEvent) -> Option<DashboardAct
             None
         }
         KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') => Some(DashboardAction::Cancel),
-        KeyCode::Char('d') if !ctrl => {
+        KeyCode::Char('d') | KeyCode::Delete if !ctrl => {
             request_delete_selected_session(app);
             None
         }
@@ -1809,7 +1809,7 @@ fn draw_sessions_footer(f: &mut ratatui::Frame<'_>, app: &AppState, area: Rect) 
             ("/", "filter"),
             ("tab", "scope"),
             ("1-5", "target"),
-            ("d", "delete"),
+            ("d/del", "delete"),
         ];
         if back_to_agents {
             hints.extend([("esc", "back"), ("q", "quit")]);
@@ -2324,5 +2324,35 @@ mod tests {
         assert_eq!(app.status_text(), None);
         assert_eq!(app.pending_delete_index(), None);
         assert_eq!(app.next_timer_deadline(), None);
+    }
+
+    #[test]
+    fn delete_key_triggers_session_delete_request() {
+        let mut app = AppState::new(
+            Vec::new(),
+            Vec::new(),
+            DashboardConfig {
+                repo_cwd: None,
+                initial_all: false,
+                initial_screen: InitialScreen::Sessions,
+                initial_agent: None,
+                policy: HandoffPolicy::default(),
+                active_label: None,
+                active_session_id: None,
+                use_alt_screen: false,
+            },
+        );
+        let action =
+            handle_sessions_key(&mut app, KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert!(action.is_none());
+        assert_eq!(app.status_text(), Some("Select a session to delete."));
+
+        app.status_msg = None;
+        let ctrl_del = handle_sessions_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Delete, KeyModifiers::CONTROL),
+        );
+        assert!(ctrl_del.is_none());
+        assert_eq!(app.status_text(), None);
     }
 }
