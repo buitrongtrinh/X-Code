@@ -129,6 +129,13 @@ enum Commands {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
+    /// Update `x-code` and `xc` to the latest (or specified) GitHub Release.
+    #[command(visible_alias = "upgrade")]
+    Update {
+        /// Specific release tag to install, e.g. `v0.1.2` (defaults to latest).
+        #[arg(long)]
+        version: Option<String>,
+    },
     /// Remove the installed `x-code` and `xc` binaries (leaves agent sessions untouched).
     Uninstall {
         /// Skip confirmation prompt.
@@ -287,6 +294,10 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Some(Commands::Completion { shell }) => {
             let mut cmd = Cli::command();
             clap_complete::generate(shell, &mut cmd, "x-code", &mut io::stdout());
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Commands::Update { version }) => {
+            cmd_update(version.as_deref())?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Commands::Uninstall { yes }) => {
@@ -857,6 +868,50 @@ fn cmd_export(
     Ok(())
 }
 
+fn cmd_update(version: Option<&str>) -> Result<(), String> {
+    let exe =
+        std::env::current_exe().map_err(|e| format!("failed to locate current executable: {e}"))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| "cannot determine installation directory".to_string())?;
+
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("sh");
+        c.args([
+            "-c",
+            "curl -fsSL https://raw.githubusercontent.com/buitrongtrinh/X-Code/main/install.sh | sh",
+        ]);
+        c
+    };
+
+    #[cfg(not(unix))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("powershell");
+        c.args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "irm https://raw.githubusercontent.com/buitrongtrinh/X-Code/main/install.ps1 | iex",
+        ]);
+        c
+    };
+
+    cmd.env("XC_INSTALL_DIR", dir);
+    if let Some(ver) = version {
+        cmd.env("XC_VERSION", ver);
+    }
+
+    let status = cmd
+        .status()
+        .map_err(|e| format!("failed to run installer: {e}"))?;
+    if !status.success() {
+        return Err(format!("installer exited with {status}"));
+    }
+    Ok(())
+}
+
 fn uninstall_targets_in(dir: &Path) -> Vec<PathBuf> {
     #[cfg(unix)]
     const NAMES: [&str; 2] = ["x-code", "xc"];
@@ -978,5 +1033,27 @@ mod tests {
         assert_eq!(found, vec![p1, p2]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_and_upgrade_parse_with_optional_version() {
+        let cli = Cli::try_parse_from(["x-code", "update"]).unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Update { version: None })
+        ));
+
+        let cli = Cli::try_parse_from(["x-code", "upgrade"]).unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Update { version: None })
+        ));
+
+        let cli = Cli::try_parse_from(["x-code", "update", "--version", "v0.1.2"])
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Update { version: Some(ref v) }) if v == "v0.1.2"
+        ));
     }
 }

@@ -57,7 +57,7 @@ irm https://raw.githubusercontent.com/buitrongtrinh/X-Code/main/install.ps1 | ie
 
 This installs `x-code` and `xc` into `~/.local/bin` (or `%LOCALAPPDATA%\x-code\bin` on PowerShell) after verifying the SHA-256 checksum.
 Options (environment variables): `XC_VERSION=v0.1.0` pins a release, `XC_INSTALL_DIR=/usr/local/bin` changes the target directory.
-Run the same command again to upgrade. Archives are also available on the [Releases](https://github.com/buitrongtrinh/X-Code/releases) page.
+Run `x-code update` (or `x-code upgrade`), or run the same install command again, to upgrade. Archives are also available on the [Releases](https://github.com/buitrongtrinh/X-Code/releases) page.
 
 ### Build from source
 
@@ -138,6 +138,9 @@ x-code export <id> --format json
 x-code completion zsh > _x-code
 x-code completion bash > x-code.bash
 x-code completion fish > x-code.fish
+
+# Update to the latest release (alias: upgrade)
+x-code update
 
 # Uninstall x-code and xc binaries
 x-code uninstall
