@@ -129,6 +129,12 @@ enum Commands {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
+    /// Remove the installed `x-code` and `xc` binaries (leaves agent sessions untouched).
+    Uninstall {
+        /// Skip confirmation prompt.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Internal hook bridge invoked by agent hooks/plugins/mods over `SUPERCODE_SOCK`.
     #[command(hide = true, name = "hook-bridge")]
     HookBridge {
@@ -281,6 +287,10 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Some(Commands::Completion { shell }) => {
             let mut cmd = Cli::command();
             clap_complete::generate(shell, &mut cmd, "x-code", &mut io::stdout());
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Commands::Uninstall { yes }) => {
+            cmd_uninstall(yes)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Commands::HookBridge {
@@ -845,4 +855,128 @@ fn cmd_export(
         }
     }
     Ok(())
+}
+
+fn uninstall_targets_in(dir: &Path) -> Vec<PathBuf> {
+    #[cfg(unix)]
+    const NAMES: [&str; 2] = ["x-code", "xc"];
+    #[cfg(not(unix))]
+    const NAMES: [&str; 2] = ["x-code.exe", "xc.exe"];
+
+    NAMES
+        .iter()
+        .map(|name| dir.join(name))
+        .filter(|path| path.exists() || path.symlink_metadata().is_ok())
+        .collect()
+}
+
+fn cmd_uninstall(yes: bool) -> Result<(), String> {
+    let exe =
+        std::env::current_exe().map_err(|e| format!("failed to locate current executable: {e}"))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| "cannot determine installation directory".to_string())?;
+    let targets = uninstall_targets_in(dir);
+
+    if targets.is_empty() {
+        let _ = writeln!(io::stdout(), "Nothing to uninstall.");
+        return Ok(());
+    }
+
+    if !yes {
+        let _ = writeln!(io::stdout(), "This will remove:");
+        for path in &targets {
+            let _ = writeln!(io::stdout(), "  {}", path.display());
+        }
+        let _ = write!(io::stdout(), "Proceed? [y/N] ");
+        let _ = io::stdout().flush();
+
+        let mut input = String::new();
+        io::stdin()
+            .read_line(&mut input)
+            .map_err(|e| format!("failed to read confirmation: {e}"))?;
+        let trimmed = input.trim();
+        if !trimmed.eq_ignore_ascii_case("y") && !trimmed.eq_ignore_ascii_case("yes") {
+            let _ = writeln!(io::stdout(), "Uninstall cancelled.");
+            return Ok(());
+        }
+    }
+
+    remove_uninstall_targets(&targets, &exe)?;
+    let _ = writeln!(io::stdout(), "Your agent sessions were not touched.");
+    Ok(())
+}
+
+#[cfg(unix)]
+fn remove_uninstall_targets(targets: &[PathBuf], _exe: &Path) -> Result<(), String> {
+    for path in targets {
+        std::fs::remove_file(path)
+            .map_err(|e| format!("failed to remove {}: {e}", path.display()))?;
+        let _ = writeln!(io::stdout(), "Removed {}", path.display());
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn remove_uninstall_targets(targets: &[PathBuf], exe: &Path) -> Result<(), String> {
+    let canon_exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let mut self_target = None;
+
+    for path in targets {
+        let canon_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        if canon_path == canon_exe {
+            self_target = Some(path.clone());
+        } else {
+            std::fs::remove_file(path)
+                .map_err(|e| format!("failed to remove {}: {e}", path.display()))?;
+            let _ = writeln!(io::stdout(), "Removed {}", path.display());
+        }
+    }
+
+    if let Some(self_path) = self_target {
+        std::process::Command::new("cmd")
+            .args([
+                "/C",
+                &format!(
+                    "ping 127.0.0.1 -n 2 > nul & del /F /Q \"{}\"",
+                    self_path.display()
+                ),
+            ])
+            .spawn()
+            .map_err(|e| format!("failed to schedule removal of {}: {e}", self_path.display()))?;
+        let _ = writeln!(io::stdout(), "Scheduled removal of {}", self_path.display());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uninstall_targets_in_finds_only_x_code_binaries() {
+        let dir = std::env::temp_dir().join(format!(
+            "x-code-uninstall-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+
+        #[cfg(unix)]
+        let (bin1, bin2) = ("x-code", "xc");
+        #[cfg(not(unix))]
+        let (bin1, bin2) = ("x-code.exe", "xc.exe");
+
+        let p1 = dir.join(bin1);
+        let p2 = dir.join(bin2);
+        let other = dir.join("other-tool");
+        std::fs::write(&p1, b"").unwrap_or_else(|e| panic!("write failed: {e}"));
+        std::fs::write(&p2, b"").unwrap_or_else(|e| panic!("write failed: {e}"));
+        std::fs::write(&other, b"").unwrap_or_else(|e| panic!("write failed: {e}"));
+
+        let found = uninstall_targets_in(&dir);
+        assert_eq!(found, vec![p1, p2]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

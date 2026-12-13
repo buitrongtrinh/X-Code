@@ -69,6 +69,15 @@ cargo build --release
 cargo install --path crates/x-code-cli
 ```
 
+### Uninstall
+
+```bash
+x-code uninstall        # Prompts before removing `x-code` and `xc`
+x-code uninstall -y     # Skip confirmation
+```
+
+Your local agent sessions are never touched.
+
 ---
 
 ## Usage
@@ -129,6 +138,9 @@ x-code export <id> --format json
 x-code completion zsh > _x-code
 x-code completion bash > x-code.bash
 x-code completion fish > x-code.fish
+
+# Uninstall x-code and xc binaries
+x-code uninstall
 ```
 
 ---
