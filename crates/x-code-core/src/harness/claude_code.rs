@@ -24,7 +24,11 @@ use crate::harness::{
     HarnessId, atomic_write, det_uuid, encode_project_slug, file_mtime, home_dir, parse_timestamp,
     walk_files,
 };
-use crate::ir::{Block, Message, Meta, Role, StopReason, ToolOutput, normalize_tool};
+use crate::ir::{
+    Block, Message, Meta, QuestionItem, Role, StopReason, ToolOutput, collect_question_tools,
+    format_claude_question_text, format_claude_tool_use_result, normalize_tool,
+    parse_question_answers,
+};
 use crate::traits::{
     Common, Discovered, FromCommon, Harness, Saved, SessionReader, SessionWriter, TextParser,
     TextSerializer, ToCommon, Transcript,
@@ -215,9 +219,24 @@ fn messages_from_records<'a>(
             _ => continue,
         };
 
-        let blocks = parse_claude_content(msg_obj.get("content"));
+        let mut blocks = parse_claude_content(msg_obj.get("content"));
         if blocks.is_empty() {
             continue;
+        }
+        if role == Role::User
+            && let Some(answers) = rec.raw.get("toolUseResult").and_then(|r| r.get("answers"))
+        {
+            for block in &mut blocks {
+                if let Block::ToolResult {
+                    content,
+                    is_error: false,
+                    ..
+                } = block
+                    && content.as_text().trim().is_empty()
+                {
+                    *content = ToolOutput::Json(json!({ "answers": answers }));
+                }
+            }
         }
 
         let model = if role == Role::Assistant {
@@ -333,12 +352,13 @@ impl FromCommon for ClaudeCode {
         }
 
         let id_map = build_tool_id_map(&session_id, &transcript.body);
+        let question_tools = collect_question_tools(&transcript.body);
         let mut records: Vec<ClaudeRecord> = Vec::with_capacity(transcript.body.len() + 1);
         let mut parent_uuid: Option<String> = None;
         let mut last_turn_uuid: Option<String> = None;
 
         for (idx, msg) in transcript.body.iter().enumerate() {
-            let content = serialize_claude_blocks(&msg.content, &id_map);
+            let content = serialize_claude_blocks(&msg.content, &id_map, &question_tools);
             if content.is_empty() {
                 continue;
             }
@@ -386,6 +406,9 @@ impl FromCommon for ClaudeCode {
                 env.insert("version".into(), Value::String(ver.clone()));
             }
             env.insert("message".into(), Value::Object(api_msg));
+            if msg.role == Role::User {
+                maybe_insert_question_result(&mut env, msg, &id_map, &question_tools);
+            }
 
             if let Some(rec) = ClaudeRecord::from_value(Value::Object(env)) {
                 records.push(rec);
@@ -452,7 +475,41 @@ fn sanitize_tool_id(raw: &str, session_id: &str, idx: usize) -> String {
     }
 }
 
-fn serialize_claude_blocks(blocks: &[Block], id_map: &HashMap<String, String>) -> Vec<Value> {
+fn maybe_insert_question_result(
+    env: &mut Map<String, Value>,
+    msg: &Message,
+    id_map: &HashMap<String, String>,
+    question_tools: &HashMap<&str, &[QuestionItem]>,
+) {
+    let mut results = msg.content.iter().filter_map(|b| match b {
+        Block::ToolResult {
+            tool_use_id,
+            content,
+            is_error,
+        } => Some((tool_use_id, content, *is_error)),
+        _ => None,
+    });
+    if let (Some((tool_use_id, content, false)), None) = (results.next(), results.next())
+        && let Some(questions) = question_tools.get(tool_use_id.as_str())
+        && let Some(answers) = parse_question_answers(questions, content)
+    {
+        let mapped_id = id_map
+            .get(tool_use_id)
+            .cloned()
+            .unwrap_or_else(|| tool_use_id.clone());
+        env.insert("sourceToolUseID".into(), Value::String(mapped_id));
+        env.insert(
+            "toolUseResult".into(),
+            format_claude_tool_use_result(questions, &answers),
+        );
+    }
+}
+
+fn serialize_claude_blocks(
+    blocks: &[Block],
+    id_map: &HashMap<String, String>,
+    question_tools: &HashMap<&str, &[QuestionItem]>,
+) -> Vec<Value> {
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         match block {
@@ -488,10 +545,18 @@ fn serialize_claude_blocks(blocks: &[Block], id_map: &HashMap<String, String>) -
                     .get(tool_use_id)
                     .cloned()
                     .unwrap_or_else(|| tool_use_id.clone());
+                let text = if !*is_error
+                    && let Some(questions) = question_tools.get(tool_use_id.as_str())
+                    && let Some(answers) = parse_question_answers(questions, content)
+                {
+                    format_claude_question_text(questions, &answers)
+                } else {
+                    content.as_text()
+                };
                 let mut obj = Map::new();
                 obj.insert("type".into(), Value::String("tool_result".into()));
                 obj.insert("tool_use_id".into(), Value::String(mapped_id));
-                obj.insert("content".into(), Value::String(content.as_text()));
+                obj.insert("content".into(), Value::String(text));
                 if *is_error {
                     obj.insert("is_error".into(), Value::Bool(true));
                 }

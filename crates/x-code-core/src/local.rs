@@ -630,6 +630,10 @@ fn format_tool_summary(tool: &Tool) -> String {
         Tool::WebSearch { query } => format!("- **WebSearch** `{query}`\n"),
         Tool::WebFetch { url, .. } => format!("- **WebFetch** `{url}`\n"),
         Tool::Todo { items } => format!("- **Todo** ({} items)\n", items.len()),
+        Tool::Question { questions } => match questions.as_slice() {
+            [single] => format!("- **Question** {}\n", single.question),
+            many => format!("- **Question** ({} questions)\n", many.len()),
+        },
         Tool::Other { name, .. } => format!("- **Tool** `{name}`\n"),
     }
 }

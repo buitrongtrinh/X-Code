@@ -26,7 +26,10 @@ use crate::harness::{
     HarnessId, atomic_write, det_uuid, encode_project_slug, file_mtime, home_dir, parse_data_url,
     parse_timestamp, walk_files,
 };
-use crate::ir::{Block, Message, Meta, Role, StopReason, ToolOutput, normalize_tool};
+use crate::ir::{
+    Block, Message, Meta, QuestionItem, Role, StopReason, ToolOutput, collect_question_tools,
+    format_claude_question_text, normalize_tool, parse_question_answers,
+};
 use crate::traits::{
     Common, Discovered, FromCommon, Harness, Saved, SessionReader, SessionWriter, TextParser,
     TextSerializer, ToCommon, Transcript,
@@ -350,11 +353,12 @@ impl FromCommon for CommandCode {
         });
 
         let id_map = build_tool_id_map(&session_id, &transcript.body);
+        let question_tools = collect_question_tools(&transcript.body);
         let mut entries = Vec::with_capacity(transcript.body.len());
         let mut parent_id: Option<String> = None;
 
         for (idx, msg) in transcript.body.iter().enumerate() {
-            let content = serialize_v3_blocks(&msg.content, &id_map);
+            let content = serialize_v3_blocks(&msg.content, &id_map, &question_tools);
             if content.is_empty() {
                 continue;
             }
@@ -449,7 +453,11 @@ fn build_tool_id_map(session_id: &str, messages: &[Message]) -> HashMap<String, 
     map
 }
 
-fn serialize_v3_blocks(blocks: &[Block], id_map: &HashMap<String, String>) -> Vec<Value> {
+fn serialize_v3_blocks(
+    blocks: &[Block],
+    id_map: &HashMap<String, String>,
+    question_tools: &HashMap<&str, &[QuestionItem]>,
+) -> Vec<Value> {
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         match block {
@@ -478,13 +486,18 @@ fn serialize_v3_blocks(blocks: &[Block], id_map: &HashMap<String, String>) -> Ve
                     .get(tool_use_id)
                     .cloned()
                     .unwrap_or_else(|| tool_use_id.clone());
+                let text = if !*is_error
+                    && let Some(questions) = question_tools.get(tool_use_id.as_str())
+                    && let Some(answers) = parse_question_answers(questions, content)
+                {
+                    format_claude_question_text(questions, &answers)
+                } else {
+                    content.as_text()
+                };
                 let mut obj = Map::new();
                 obj.insert("type".into(), Value::String("tool_result".into()));
                 obj.insert("tool_use_id".into(), Value::String(mapped_id));
-                obj.insert(
-                    "content".into(),
-                    json!([{ "type": "text", "text": content.as_text() }]),
-                );
+                obj.insert("content".into(), json!([{ "type": "text", "text": text }]));
                 if *is_error {
                     obj.insert("is_error".into(), Value::Bool(true));
                 }

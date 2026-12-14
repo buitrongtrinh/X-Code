@@ -21,7 +21,11 @@ use crate::harness::{
     HarnessId, atomic_write, det_uuid, file_mtime, home_dir, parse_data_url, parse_timestamp,
     walk_files,
 };
-use crate::ir::{Block, EditOp, Message, Meta, Role, Tool, ToolOutput, normalize_tool};
+use crate::ir::{
+    Block, EditOp, Message, Meta, Role, Tool, ToolOutput, collect_question_tools,
+    effective_question_header, effective_question_id, format_codex_question_result, normalize_tool,
+    parse_question_answers,
+};
 use crate::traits::{
     Common, Discovered, FromCommon, Harness, Saved, SessionReader, SessionWriter, TextParser,
     TextSerializer, ToCommon, Transcript,
@@ -309,6 +313,8 @@ impl ToCommon for Codex {
             }
         }
 
+        infer_codex_multi_select(&mut messages);
+
         let mut meta = transcript.meta.clone();
         if meta.title.is_none() {
             meta.title = meta.effective_title(&messages);
@@ -363,6 +369,7 @@ impl FromCommon for Codex {
         });
 
         let id_map = build_call_id_map(&session_id, &transcript.body);
+        let question_tools = collect_question_tools(&transcript.body);
         let mut pending_patch_ids: HashSet<String> = HashSet::new();
 
         for (turn_idx, msg) in transcript.body.iter().enumerate() {
@@ -477,13 +484,21 @@ impl FromCommon for Codex {
                                 }),
                             });
                         } else {
+                            let output_text = if !*is_error
+                                && let Some(questions) = question_tools.get(tool_use_id.as_str())
+                                && let Some(answers) = parse_question_answers(questions, content)
+                            {
+                                format_codex_question_result(questions, &answers)
+                            } else {
+                                content.as_text()
+                            };
                             lines.push(RolloutLine {
                                 timestamp: ts,
                                 item_type: "response_item".into(),
                                 payload: json!({
                                     "type": "function_call_output",
                                     "call_id": call_id.clone(),
-                                    "output": content.as_text(),
+                                    "output": output_text,
                                 }),
                             });
                             if *is_error {
@@ -514,6 +529,39 @@ impl FromCommon for Codex {
         }
 
         Ok(Transcript::new(meta, lines))
+    }
+}
+
+fn infer_codex_multi_select(messages: &mut [Message]) {
+    let results: HashMap<String, ToolOutput> = messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(|b| match b {
+            Block::ToolResult {
+                tool_use_id,
+                content,
+                is_error: false,
+            } if !tool_use_id.is_empty() => Some((tool_use_id.clone(), content.clone())),
+            _ => None,
+        })
+        .collect();
+
+    for msg in messages {
+        for block in &mut msg.content {
+            if let Block::ToolUse {
+                id,
+                tool: Tool::Question { questions },
+            } = block
+                && let Some(out) = results.get(id)
+                && let Some(ans_vecs) = parse_question_answers(questions, out)
+            {
+                for (q, ans) in questions.iter_mut().zip(ans_vecs) {
+                    if ans.len() > 1 {
+                        q.multi_select = true;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -643,6 +691,19 @@ fn emit_codex_tool_use(
         Tool::Patch { patch, .. } => {
             push_patch_call(lines, timestamp, call_id, patch);
         }
+        Tool::Question { questions } => {
+            let args_json = json!({ "questions": encode_codex_questions(questions) }).to_string();
+            lines.push(RolloutLine {
+                timestamp,
+                item_type: "response_item".into(),
+                payload: json!({
+                    "type": "function_call",
+                    "name": "request_user_input",
+                    "arguments": args_json,
+                    "call_id": call_id,
+                }),
+            });
+        }
         Tool::Read { .. }
         | Tool::WebSearch { .. }
         | Tool::WebFetch { .. }
@@ -661,6 +722,38 @@ fn emit_codex_tool_use(
             });
         }
     }
+}
+
+fn encode_codex_questions(questions: &[crate::ir::QuestionItem]) -> Vec<Value> {
+    questions
+        .iter()
+        .enumerate()
+        .map(|(idx, q)| {
+            let mut obj = Map::new();
+            obj.insert("id".into(), Value::String(effective_question_id(q, idx)));
+            obj.insert(
+                "header".into(),
+                Value::String(effective_question_header(q, idx)),
+            );
+            obj.insert("question".into(), Value::String(q.question.clone()));
+            obj.insert("isOther".into(), Value::Bool(true));
+            obj.insert("isSecret".into(), Value::Bool(false));
+            if !q.options.is_empty() {
+                let opts: Vec<Value> = q
+                    .options
+                    .iter()
+                    .map(|opt| {
+                        json!({
+                            "label": opt.label,
+                            "description": opt.description.as_deref().unwrap_or_default(),
+                        })
+                    })
+                    .collect();
+                obj.insert("options".into(), Value::Array(opts));
+            }
+            Value::Object(obj)
+        })
+        .collect()
 }
 
 fn push_patch_call(

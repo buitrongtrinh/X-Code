@@ -30,6 +30,8 @@ pub struct HandoffPolicy {
     pub keep_web_tools: bool,
     /// Keep `Tool::Todo` calls (default: `true`).
     pub keep_todo_tools: bool,
+    /// Keep `Tool::Question` interactive Q&A calls (default: `true`).
+    pub keep_question_tools: bool,
     /// Insert synthetic `[interrupted]` results for unanswered `ToolUse` calls (default: `true`).
     pub repair_orphan_tool_uses: bool,
     /// Merge consecutive turns that end up with the same [`Role`] after filtering (default: `true`).
@@ -53,6 +55,7 @@ impl HandoffPolicy {
             keep_read_tools: true,
             keep_web_tools: true,
             keep_todo_tools: true,
+            keep_question_tools: true,
             repair_orphan_tool_uses: true,
             merge_adjacent_roles: true,
         }
@@ -70,6 +73,7 @@ impl HandoffPolicy {
             Tool::Read { .. } => self.keep_read_tools,
             Tool::WebSearch { .. } | Tool::WebFetch { .. } => self.keep_web_tools,
             Tool::Todo { .. } => self.keep_todo_tools,
+            Tool::Question { .. } => self.keep_question_tools,
             Tool::Other { .. } => self.keep_non_core_tools,
         }
     }
@@ -396,5 +400,72 @@ mod tests {
             &clean.body[2].content[0],
             Block::ToolResult { tool_use_id, is_error: true, .. } if tool_use_id == "bash_1"
         ));
+    }
+
+    #[test]
+    fn clean_handoff_keeps_question_tools_by_default_and_drops_when_disabled() {
+        use crate::ir::{QuestionItem, QuestionOption};
+
+        let raw = Transcript::new(
+            sample_meta(),
+            vec![
+                Message {
+                    role: Role::User,
+                    content: vec![Block::Text {
+                        text: "Build app".into(),
+                    }],
+                    timestamp: DateTime::UNIX_EPOCH,
+                    model: None,
+                    stop_reason: None,
+                },
+                Message {
+                    role: Role::Assistant,
+                    content: vec![Block::ToolUse {
+                        id: "q_1".into(),
+                        tool: Tool::Question {
+                            questions: vec![QuestionItem {
+                                id: Some("q1".into()),
+                                header: Some("Stack".into()),
+                                question: "Which stack?".into(),
+                                options: vec![QuestionOption {
+                                    label: "Rust".into(),
+                                    description: None,
+                                }],
+                                multi_select: false,
+                            }],
+                        },
+                    }],
+                    timestamp: DateTime::UNIX_EPOCH,
+                    model: None,
+                    stop_reason: None,
+                },
+                Message {
+                    role: Role::User,
+                    content: vec![Block::ToolResult {
+                        tool_use_id: "q_1".into(),
+                        content: ToolOutput::Text("Rust".into()),
+                        is_error: false,
+                    }],
+                    timestamp: DateTime::UNIX_EPOCH,
+                    model: None,
+                    stop_reason: None,
+                },
+            ],
+        );
+
+        let kept = apply(&raw, &HandoffPolicy::clean_handoff());
+        assert_eq!(kept.body.len(), 3);
+        assert!(matches!(
+            &kept.body[1].content[0],
+            Block::ToolUse {
+                tool: Tool::Question { .. },
+                ..
+            }
+        ));
+
+        let mut drop_q = HandoffPolicy::clean_handoff();
+        drop_q.keep_question_tools = false;
+        let stripped = apply(&raw, &drop_q);
+        assert_eq!(stripped.body.len(), 1);
     }
 }

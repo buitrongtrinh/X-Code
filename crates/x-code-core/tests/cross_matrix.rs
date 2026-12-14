@@ -7,9 +7,11 @@ use x_code_core::harness::claude_code::{ClaudeCode, ClaudeStore};
 use x_code_core::harness::codex::{Codex, CodexStore};
 use x_code_core::harness::command_code::{CommandCode, CommandCodeStore};
 use x_code_core::harness::opencode::{OpenCode, OpenCodeStore};
+use x_code_core::ir::parse_question_answers;
 use x_code_core::{
-    Block, Common, FromCommon, HandoffPolicy, HarnessId, Message, Meta, Role, SessionReader,
-    SessionWriter, StopReason, TextSerializer, Tool, ToolOutput, Transcript, parse_for_handoff,
+    Block, Common, FromCommon, HandoffPolicy, HarnessId, Message, Meta, QuestionItem,
+    QuestionOption, Role, SessionReader, SessionWriter, StopReason, TextSerializer, Tool,
+    ToolOutput, Transcript, parse_for_handoff,
 };
 
 fn rich_source_transcript() -> Transcript<Common> {
@@ -359,4 +361,252 @@ fn command_code_parses_legacy_v2_entries_too() {
         &clean.body[1].content[0],
         Block::ToolUse { tool: Tool::Read { file_path, .. }, .. } if file_path == "src/main.rs"
     ));
+}
+
+#[test]
+fn question_tool_converts_natively_across_all_5x5_agent_pairs() {
+    let ts = chrono::DateTime::parse_from_rfc3339("2026-12-14T07:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+
+    let question_items = vec![
+        QuestionItem {
+            id: Some("platform".into()),
+            header: Some("Platform".into()),
+            question: "Which platform do you want?".into(),
+            options: vec![
+                QuestionOption {
+                    label: "Web App".into(),
+                    description: Some("React + API".into()),
+                },
+                QuestionOption {
+                    label: "Desktop App".into(),
+                    description: Some("Tauri".into()),
+                },
+            ],
+            multi_select: false,
+        },
+        QuestionItem {
+            id: Some("features".into()),
+            header: Some("Features".into()),
+            question: "Which features for MVP?".into(),
+            options: vec![
+                QuestionOption {
+                    label: "Timeline editor (drag, align audio)".into(),
+                    description: Some("Visual editor".into()),
+                },
+                QuestionOption {
+                    label: "Whisper".into(),
+                    description: Some("Speech recognition".into()),
+                },
+                QuestionOption {
+                    label: "TTS".into(),
+                    description: Some("Voice cloning".into()),
+                },
+            ],
+            multi_select: true,
+        },
+    ];
+    let expected_answers = vec![
+        vec!["Web App".to_string()],
+        vec![
+            "Timeline editor (drag, align audio)".to_string(),
+            "Whisper".to_string(),
+        ],
+    ];
+
+    let source = Transcript::new(
+        Meta {
+            id: "01955b2a-2222-7822-a9fb-123456789abc".into(),
+            source_harness: Some(HarnessId::ClaudeCode),
+            timestamp: ts,
+            cwd: Some("/repo/app".into()),
+            git_branch: Some("main".into()),
+            title: Some("Question roundtrip".into()),
+            model: Some("claude-sonnet-4-6".into()),
+            cli_version: Some("2.1.0".into()),
+        },
+        vec![
+            Message {
+                role: Role::User,
+                content: vec![Block::Text {
+                    text: "Build DubbingStudio".into(),
+                }],
+                timestamp: ts,
+                model: None,
+                stop_reason: None,
+            },
+            Message {
+                role: Role::Assistant,
+                content: vec![Block::ToolUse {
+                    id: "call_q_1".into(),
+                    tool: Tool::Question {
+                        questions: question_items,
+                    },
+                }],
+                timestamp: ts,
+                model: Some("claude-sonnet-4-6".into()),
+                stop_reason: Some(StopReason::ToolUse),
+            },
+            Message {
+                role: Role::User,
+                content: vec![Block::ToolResult {
+                    tool_use_id: "call_q_1".into(),
+                    content: ToolOutput::Json(json!({
+                        "answers": {
+                            "platform": { "answers": ["Web App"] },
+                            "features": { "answers": ["Timeline editor (drag, align audio)", "Whisper"] }
+                        }
+                    })),
+                    is_error: false,
+                }],
+                timestamp: ts,
+                model: None,
+                stop_reason: None,
+            },
+            Message {
+                role: Role::Assistant,
+                content: vec![Block::Text {
+                    text: "Proceeding with Web App, timeline editor, and Whisper.".into(),
+                }],
+                timestamp: ts,
+                model: Some("claude-sonnet-4-6".into()),
+                stop_reason: Some(StopReason::EndTurn),
+            },
+        ],
+    );
+
+    for src in HarnessId::ALL {
+        let src_wire = serialize_for(src, &source);
+        let handoff_ir = parse_handoff_from(src, &src_wire);
+
+        for dst in HarnessId::ALL {
+            let label = format!("{src} -> {dst}");
+            let dst_wire = serialize_for(dst, &handoff_ir);
+
+            match dst {
+                HarnessId::ClaudeCode => {
+                    assert!(
+                        dst_wire.contains("AskUserQuestion"),
+                        "{label}: missing AskUserQuestion"
+                    );
+                    assert!(
+                        dst_wire.contains("toolUseResult"),
+                        "{label}: missing toolUseResult"
+                    );
+                    assert!(
+                        dst_wire.contains("User has answered your questions:"),
+                        "{label}: missing Claude formatted answer"
+                    );
+                }
+                HarnessId::Codex => {
+                    assert!(
+                        dst_wire.contains("request_user_input"),
+                        "{label}: missing request_user_input"
+                    );
+                    assert!(
+                        dst_wire.contains("function_call_output"),
+                        "{label}: missing function_call_output"
+                    );
+                    assert!(
+                        dst_wire.contains("answers"),
+                        "{label}: missing Codex answers JSON"
+                    );
+                }
+                HarnessId::OpenCode => {
+                    assert!(
+                        dst_wire.contains("\"question\""),
+                        "{label}: missing OpenCode question tool"
+                    );
+                    assert!(
+                        dst_wire.contains("\"metadata\""),
+                        "{label}: missing OpenCode metadata"
+                    );
+                    assert!(
+                        dst_wire.contains("\"answers\""),
+                        "{label}: missing OpenCode metadata answers"
+                    );
+                }
+                HarnessId::CommandCode => {
+                    assert!(
+                        dst_wire.contains("AskUserQuestion"),
+                        "{label}: missing Command Code AskUserQuestion"
+                    );
+                }
+                HarnessId::Antigravity => {
+                    assert!(
+                        dst_wire.contains("ask_question"),
+                        "{label}: missing Antigravity ask_question"
+                    );
+                    assert!(
+                        dst_wire.contains("A1:") && dst_wire.contains("A2:"),
+                        "{label}: missing Antigravity A1:/A2: answers"
+                    );
+                }
+            }
+
+            let reloaded = parse_handoff_from(dst, &dst_wire);
+            let mut found_q = None;
+            let mut found_ans = None;
+            for msg in &reloaded.body {
+                for block in &msg.content {
+                    match block {
+                        Block::ToolUse {
+                            id,
+                            tool: Tool::Question { questions },
+                        } => {
+                            found_q = Some((id.clone(), questions.clone()));
+                        }
+                        Block::ToolResult {
+                            tool_use_id,
+                            content,
+                            is_error,
+                        } if !is_error => {
+                            if let Some((ref qid, _)) = found_q
+                                && tool_use_id == qid
+                            {
+                                found_ans = Some(content.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            let (_, questions) = found_q.unwrap_or_else(|| panic!("{label}: Tool::Question lost"));
+            assert_eq!(questions.len(), 2, "{label}: expected 2 questions");
+            assert_eq!(questions[0].options.len(), 2, "{label}: q1 options lost");
+            assert_eq!(questions[1].options.len(), 3, "{label}: q2 options lost");
+            assert!(questions[1].multi_select, "{label}: multi_select lost");
+
+            let result_out = found_ans.unwrap_or_else(|| panic!("{label}: ToolResult lost"));
+            assert_eq!(
+                parse_question_answers(&questions, &result_out),
+                Some(expected_answers.clone()),
+                "{label}: answer roundtrip mismatch"
+            );
+        }
+    }
+
+    // Also verify AntigravityStore::save_native_db writes Tool::Question cleanly.
+    let dir = tempdir().unwrap();
+    let agy_store = AntigravityStore::new(dir.path().join("antigravity"));
+    let clean = x_code_core::handoff::apply(&source, &HandoffPolicy::clean_handoff());
+    let saved = agy_store.save_common(&clean).unwrap();
+    assert!(saved.reference.is_file());
+    let agy_list = agy_store.discover().unwrap();
+    assert_eq!(agy_list.len(), 1);
+    let loaded = agy_store.load_common(&agy_list[0].reference).unwrap();
+    assert!(
+        loaded
+            .body
+            .iter()
+            .any(|m| m.content.iter().any(|b| matches!(
+                b,
+                Block::ToolUse {
+                    tool: Tool::Question { questions },
+                    ..
+                } if questions.len() == 2
+            )))
+    );
 }

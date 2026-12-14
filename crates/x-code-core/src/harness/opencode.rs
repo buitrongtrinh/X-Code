@@ -20,7 +20,10 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::harness::{HarnessId, det_uuid, home_dir, parse_data_url, parse_timestamp};
-use crate::ir::{Block, Message, Meta, Role, StopReason, Tool, ToolOutput, normalize_tool};
+use crate::ir::{
+    Block, Message, Meta, Role, StopReason, Tool, ToolOutput, effective_question_header,
+    format_claude_question_text, normalize_tool, parse_question_answers,
+};
 use crate::traits::{
     Common, Discovered, FromCommon, Harness, Saved, SessionReader, SessionWriter, TextParser,
     TextSerializer, ToCommon, Transcript,
@@ -355,11 +358,20 @@ impl ToCommon for OpenCode {
                                     match status {
                                         "completed" => {
                                             // v1 uses `state.output`; v2 uses `state.content` (array of {type:"text",text}).
-                                            let output = extract_opencode_output(
+                                            let mut output = extract_opencode_output(
                                                 state_obj
                                                     .get("output")
                                                     .or_else(|| state_obj.get("content")),
                                             );
+                                            if output.as_text().trim().is_empty()
+                                                && let Some(meta_answers) = state_obj
+                                                    .get("metadata")
+                                                    .and_then(|m| m.get("answers"))
+                                            {
+                                                output = ToolOutput::Json(
+                                                    json!({ "answers": meta_answers }),
+                                                );
+                                            }
                                             out.push(Message {
                                                 role: Role::User,
                                                 content: vec![Block::ToolResult {
@@ -578,6 +590,24 @@ impl FromCommon for OpenCode {
                                             "error".into(),
                                             Value::String(result_out.as_text()),
                                         );
+                                    } else if let Tool::Question { questions } = tool
+                                        && let Some(answers) =
+                                            parse_question_answers(questions, result_out)
+                                    {
+                                        state.insert(
+                                            "status".into(),
+                                            Value::String("completed".into()),
+                                        );
+                                        state.insert(
+                                            "output".into(),
+                                            Value::String(format_claude_question_text(
+                                                questions, &answers,
+                                            )),
+                                        );
+                                        state.insert(
+                                            "metadata".into(),
+                                            json!({ "answers": answers }),
+                                        );
                                     } else {
                                         state.insert(
                                             "status".into(),
@@ -776,7 +806,7 @@ fn build_v2_import_payload(transcript: &Transcript<OpenCode>) -> Value {
                                     "status": "completed",
                                     "input": input,
                                     "content": [{ "type": "text", "text": out_text }],
-                                    "metadata": {},
+                                    "metadata": st.and_then(|s| s.get("metadata")).cloned().unwrap_or_else(|| json!({})),
                                 })
                             };
 
@@ -1026,6 +1056,10 @@ fn to_opencode_tool(tool: &Tool) -> (String, Value) {
             ("webfetch".into(), Value::Object(obj))
         }
         Tool::Todo { items } => ("todowrite".into(), json!({ "todos": items })),
+        Tool::Question { questions } => (
+            "question".into(),
+            json!({ "questions": encode_opencode_questions(questions) }),
+        ),
         Tool::Other { name, input } => {
             let obj_in = if input.is_object() {
                 input.clone()
@@ -1035,6 +1069,36 @@ fn to_opencode_tool(tool: &Tool) -> (String, Value) {
             (name.to_ascii_lowercase(), obj_in)
         }
     }
+}
+
+fn encode_opencode_questions(questions: &[crate::ir::QuestionItem]) -> Vec<Value> {
+    questions
+        .iter()
+        .enumerate()
+        .map(|(idx, q)| {
+            let opts: Vec<Value> = q
+                .options
+                .iter()
+                .map(|opt| {
+                    json!({
+                        "label": opt.label,
+                        "description": opt.description.as_deref().unwrap_or_default(),
+                    })
+                })
+                .collect();
+            let mut obj = Map::new();
+            obj.insert("question".into(), Value::String(q.question.clone()));
+            obj.insert(
+                "header".into(),
+                Value::String(effective_question_header(q, idx)),
+            );
+            obj.insert("options".into(), Value::Array(opts));
+            if q.multi_select {
+                obj.insert("multiple".into(), Value::Bool(true));
+            }
+            Value::Object(obj)
+        })
+        .collect()
 }
 
 fn finish_str(sr: Option<&StopReason>) -> &'static str {

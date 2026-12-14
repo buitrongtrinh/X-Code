@@ -64,7 +64,7 @@ Serialized with tag `"type"` (`snake_case`):
 4. **`ToolResult`**: `{ "type": "tool_result", "tool_use_id": "...", "content": <ToolOutput>, "is_error": bool }` — A tool result on a `Role::User` turn. `ToolOutput` is either `Text(String)` or `Json(Value)` (`#[serde(untagged)]`).
 5. **`Image`**: `{ "type": "image", "media_type": "image/png", "data": "<base64>" }` — Inline base64 image.
 
-### 2.4. `Tool` — 10 Normalized Variants
+### 2.4. `Tool` — 11 Normalized Variants
 
 Serialized with tag `"kind"` (`snake_case`):
 
@@ -79,6 +79,7 @@ Serialized with tag `"kind"` (`snake_case`):
 | `WebSearch` | `query: String` | Core web |
 | `WebFetch` | `url: String`, `prompt: Option<String>` | Core web |
 | `Todo` | `items: Vec<TodoItem>` (`TodoItem { content, status }`) | Core plan/todo |
+| `Question` | `questions: Vec<QuestionItem>` (`id`, `header`, `question`, `options`, `multi_select`) | Core interactive Q&A |
 | `Other` | `name: String`, `input: Value` | Non-core (MCP/custom/subagent) |
 
 - **`normalize_tool(name, input)`**: Normalizes tool names and input keys regardless of `snake_case` or `camelCase` (`file_path`/`filePath`/`path`, `old_string`/`oldString`/`old_text`, `cmd`/`command`, shell arrays `["bash", "-lc", "..."]`, ...).
@@ -150,6 +151,7 @@ Serialized with tag `"kind"` (`snake_case`):
 | `keep_read_tools` | `true` | Keep or drop `Tool::Read` (disable with `--edits-only`) |
 | `keep_web_tools` | `true` | Keep or drop `Tool::WebSearch` and `Tool::WebFetch` (disable with `--no-web-tools`) |
 | `keep_todo_tools` | `true` | Keep or drop `Tool::Todo` (disable with `--no-todo-tools`) |
+| `keep_question_tools` | `true` | Keep or drop `Tool::Question` (disable with `--no-question-tools`) |
 | `repair_orphan_tool_uses` | `true` | Insert `ToolResult { is_error: true, content: "[interrupted]" }` when a `ToolUse` was interrupted |
 | `merge_adjacent_roles` | `true` | Merge adjacent `Message`s with the same `Role` after filtering |
 
@@ -179,4 +181,5 @@ Serialized with tag `"kind"` (`snake_case`):
 | `Tool::WebSearch` | `WebSearch` (`query`) | `web_search` / `function_call` | `WebSearch` (`query`) | `websearch` (`query`) | `search_web` (`query`) |
 | `Tool::WebFetch` | `WebFetch` (`url`, `prompt`) | `function_call` (`WebFetch`) | `WebFetch` (`url`, `prompt`) | `webfetch` (`url`, `prompt`) | `read_url_content` (`Url`) |
 | `Tool::Todo` | `TodoWrite` (`todos`) | `update_plan` / `function_call` | `TodoWrite` (`todos`) | `todowrite` (`todos`) | `update_steps` (`steps`) |
+| `Tool::Question` | `AskUserQuestion` (`questions`, `toolUseResult`) | `request_user_input` (`questions`, `answers` JSON) | `AskUserQuestion` (`questions`) | `question` (`questions`, `metadata.answers`) | `ask_question` (`questions`, `A<n>:` `GENERIC` output) |
 | `Block::ToolResult` | `tool_result` (`content` string) | `function_call_output` / `custom_tool_call_output` / `exec_command_end` | `tool_result` (`content`: `[{"type":"text","text":...}]`) | Merged into `part.state` (`output`/`error`) | `GENERIC` (`source: "MODEL"`, paired FIFO with `tool_calls`) |

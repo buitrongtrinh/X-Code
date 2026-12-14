@@ -181,6 +181,9 @@ struct PolicyFlags {
     /// Strip `Todo` / plan checklist tool calls.
     #[arg(long)]
     no_todo_tools: bool,
+    /// Strip `Question` / interactive user-choice tool calls.
+    #[arg(long)]
+    no_question_tools: bool,
 }
 
 impl PolicyFlags {
@@ -191,6 +194,7 @@ impl PolicyFlags {
             keep_read_tools: !self.edits_only,
             keep_web_tools: !self.no_web_tools,
             keep_todo_tools: !self.no_todo_tools,
+            keep_question_tools: !self.no_question_tools,
             repair_orphan_tool_uses: true,
             merge_adjacent_roles: true,
         }

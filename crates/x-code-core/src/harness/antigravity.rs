@@ -18,7 +18,11 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::harness::{HarnessId, atomic_write, file_mtime, home_dir};
-use crate::ir::{Block, EditOp, Message, Meta, Role, StopReason, Tool, ToolOutput};
+use crate::ir::{
+    Block, EditOp, Message, Meta, QuestionItem, Role, StopReason, Tool, ToolOutput,
+    collect_question_tools, extract_question_items_from_array, format_antigravity_question_result,
+    parse_question_answers,
+};
 use crate::traits::{
     Common, Discovered, FromCommon, Harness, Saved, SessionReader, SessionWriter, TextParser,
     TextSerializer, ToCommon, Transcript,
@@ -229,12 +233,29 @@ impl ToCommon for Antigravity {
     }
 }
 
-fn push_user_steps(msg: &Message, steps: &mut Vec<AntigravityStep>, step_index: &mut usize) {
+fn push_user_steps(
+    msg: &Message,
+    question_tools: &HashMap<&str, &[QuestionItem]>,
+    steps: &mut Vec<AntigravityStep>,
+    step_index: &mut usize,
+) {
     let mut text_parts = Vec::new();
     let mut media = Vec::new();
     for block in &msg.content {
         match block {
-            Block::ToolResult { content, .. } => {
+            Block::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            } => {
+                let step_content = if !*is_error
+                    && let Some(questions) = question_tools.get(tool_use_id.as_str())
+                    && let Some(answers) = parse_question_answers(questions, content)
+                {
+                    format_antigravity_question_result(&answers)
+                } else {
+                    content.as_text()
+                };
                 steps.push(AntigravityStep {
                     step_index: *step_index,
                     source: "MODEL".to_string(),
@@ -242,7 +263,7 @@ fn push_user_steps(msg: &Message, steps: &mut Vec<AntigravityStep>, step_index: 
                     status: Some("DONE".to_string()),
                     created_at: Some(msg.timestamp),
                     model: None,
-                    content: Some(content.as_text()),
+                    content: Some(step_content),
                     thinking: None,
                     tool_calls: Vec::new(),
                     media: Vec::new(),
@@ -336,12 +357,13 @@ fn push_assistant_steps(
 
 impl FromCommon for Antigravity {
     fn from_common(transcript: &Transcript<Common>) -> Result<Transcript<Self>> {
+        let question_tools = collect_question_tools(&transcript.body);
         let mut steps = Vec::new();
         let mut step_index = 0usize;
 
         for msg in &transcript.body {
             match msg.role {
-                Role::User => push_user_steps(msg, &mut steps, &mut step_index),
+                Role::User => push_user_steps(msg, &question_tools, &mut steps, &mut step_index),
                 Role::Assistant => push_assistant_steps(
                     msg,
                     transcript.meta.model.as_deref(),
@@ -543,11 +565,57 @@ fn map_agy_tool(name: &str, args: &Map<String, Value>) -> Tool {
         "update_steps" | "update_plan" => Tool::Todo {
             items: decode_agy_todo_items(args),
         },
+        "ask_question" | "ask_user_question" | "askuserquestion" | "question"
+        | "request_user_input" => decode_agy_questions(args).map_or_else(
+            || Tool::Other {
+                name: name.to_string(),
+                input: Value::Object(args.clone()),
+            },
+            |questions| Tool::Question { questions },
+        ),
         _ => Tool::Other {
             name: name.to_string(),
             input: Value::Object(args.clone()),
         },
     }
+}
+
+fn decode_agy_questions(args: &Map<String, Value>) -> Option<Vec<QuestionItem>> {
+    let val = args.get("questions")?;
+    match val {
+        Value::Array(arr) => extract_question_items_from_array(arr),
+        Value::String(s) => {
+            let text = serde_json::from_str::<String>(s).unwrap_or_else(|_| s.clone());
+            let parsed: Vec<Value> = serde_json::from_str(&text).ok()?;
+            extract_question_items_from_array(&parsed)
+        }
+        _ => None,
+    }
+}
+
+fn encode_agy_questions(questions: &[QuestionItem]) -> Value {
+    let items: Vec<Value> = questions
+        .iter()
+        .map(|q| {
+            let opts: Vec<Value> = q
+                .options
+                .iter()
+                .map(|opt| {
+                    let label = match opt.description.as_deref().map(str::trim) {
+                        Some(desc) if !desc.is_empty() => format!("{} — {desc}", opt.label),
+                        _ => opt.label.clone(),
+                    };
+                    Value::String(label)
+                })
+                .collect();
+            json!({
+                "question": q.question,
+                "options": opts,
+                "is_multi_select": q.multi_select,
+            })
+        })
+        .collect();
+    Value::Array(items)
 }
 
 fn encode_agy_str(s: &str) -> Value {
@@ -569,6 +637,7 @@ fn encode_agy_todo_steps(items: &[crate::ir::TodoItem]) -> Value {
     Value::Array(steps)
 }
 
+#[allow(clippy::too_many_lines)]
 fn encode_agy_tool(tool: &Tool) -> AntigravityToolCall {
     let mut args = Map::new();
     match tool {
@@ -655,6 +724,13 @@ fn encode_agy_tool(tool: &Tool) -> AntigravityToolCall {
             args.insert("steps".into(), encode_agy_todo_steps(items));
             AntigravityToolCall {
                 name: "update_steps".to_string(),
+                args,
+            }
+        }
+        Tool::Question { questions } => {
+            args.insert("questions".into(), encode_agy_questions(questions));
+            AntigravityToolCall {
+                name: "ask_question".to_string(),
                 args,
             }
         }
@@ -1331,6 +1407,12 @@ fn build_db_tool_call(id: &str, tool: &Tool, cwd: &str) -> DbToolCall {
             let (name, input) = tool.to_claude_shape();
             build_other_tool_parts(&name, &input)
         }
+        Tool::Question { questions } => {
+            let questions_val = encode_agy_questions(questions);
+            let args_json = json!({ "questions": questions_val }).to_string();
+            let arg_pairs = vec![("questions".to_string(), questions_val.to_string())];
+            ("ask_question".to_string(), args_json, arg_pairs)
+        }
         Tool::Other { name, input } => build_other_tool_parts(name, input),
     };
 
@@ -1458,7 +1540,7 @@ fn build_db_steps(
     cwd: &str,
     upload_dir: &Path,
 ) -> Result<Vec<DbStep>> {
-    let mut tool_results: HashMap<String, (String, bool)> = HashMap::new();
+    let mut tool_results: HashMap<String, (ToolOutput, bool)> = HashMap::new();
     for msg in &common.body {
         for block in &msg.content {
             if let Block::ToolResult {
@@ -1468,7 +1550,7 @@ fn build_db_steps(
             } = block
                 && !tool_use_id.trim().is_empty()
             {
-                tool_results.insert(tool_use_id.clone(), (content.as_text(), *is_error));
+                tool_results.insert(tool_use_id.clone(), (content.clone(), *is_error));
             }
         }
     }
@@ -1502,9 +1584,20 @@ fn build_db_steps(
                         turn_id: turn_id.clone(),
                     });
                     for (orig_id, call) in calls {
-                        let (raw_output, is_error) = tool_results
-                            .get(&orig_id)
-                            .map_or((String::new(), false), |(out, err)| (out.clone(), *err));
+                        let (raw_output, is_error) = tool_results.get(&orig_id).map_or_else(
+                            || (String::new(), false),
+                            |(out, err)| {
+                                let text = if !*err
+                                    && let Tool::Question { questions } = &call.tool
+                                    && let Some(answers) = parse_question_answers(questions, out)
+                                {
+                                    format_antigravity_question_result(&answers)
+                                } else {
+                                    out.as_text()
+                                };
+                                (text, *err)
+                            },
+                        );
                         let output = truncate_utf8_bytes(&raw_output, MAX_DB_TOOL_OUTPUT_BYTES);
                         steps.push(DbStep::GenericTool {
                             call,
@@ -1964,6 +2057,18 @@ fn encode_tool_display_and_any(
             let (name, _) = tool.to_claude_shape();
             let mut f9 = PbWriter::new();
             f9.write_str(1, &name);
+
+            let mut f3 = PbWriter::new();
+            f3.write_str(5, "Ran");
+            f3.write_str(6, "build");
+            f3.write_str(7, "tools");
+            f3.write_bytes(9, &f9.into_bytes());
+
+            (f3.into_bytes(), None)
+        }
+        Tool::Question { .. } => {
+            let mut f9 = PbWriter::new();
+            f9.write_str(1, "ask_question");
 
             let mut f3 = PbWriter::new();
             f3.write_str(5, "Ran");

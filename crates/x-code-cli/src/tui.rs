@@ -1845,6 +1845,10 @@ fn format_tool_summary(tool: &Tool) -> String {
         Tool::WebSearch { query } => format!("⚙ WebSearch `{query}`"),
         Tool::WebFetch { url, .. } => format!("⚙ WebFetch {url}"),
         Tool::Todo { items } => format!("⚙ Todo ({} items)", items.len()),
+        Tool::Question { questions } => match questions.as_slice() {
+            [single] => format!("⚙ Question {}", single.question),
+            many => format!("⚙ Question ({} questions)", many.len()),
+        },
         Tool::Other { name, .. } => format!("⚙ {name}"),
     }
 }

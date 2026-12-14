@@ -13,7 +13,10 @@ pub mod tree;
 pub use error::{Error, Result};
 pub use handoff::HandoffPolicy;
 pub use harness::HarnessId;
-pub use ir::{Block, EditOp, Message, Meta, Role, StopReason, TodoItem, Tool, ToolOutput};
+pub use ir::{
+    Block, EditOp, Message, Meta, QuestionItem, QuestionOption, Role, StopReason, TodoItem, Tool,
+    ToolOutput,
+};
 pub use local::{
     LocalSession, Preview, WrittenSession, discover_all, discover_for_cwd, render_markdown,
     resolve_session, resume_command, write_to_harness,
