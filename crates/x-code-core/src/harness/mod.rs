@@ -90,7 +90,7 @@ impl HarnessId {
             Self::ClaudeCode => "2.1.346",
             Self::Codex => "0.178.0",
             Self::OpenCode => "2.5.1",
-            Self::CommandCode => "1.96.3",
+            Self::CommandCode => "1.99.0",
             Self::Antigravity => "1.5.30",
         }
     }
