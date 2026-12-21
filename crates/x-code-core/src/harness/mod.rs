@@ -89,7 +89,7 @@ impl HarnessId {
         match self {
             Self::ClaudeCode => "2.1.353",
             Self::Codex => "0.179.0",
-            Self::OpenCode => "2.6.5",
+            Self::OpenCode => "2.6.6",
             Self::CommandCode => "1.100.1",
             Self::Antigravity => "1.6.1",
         }
