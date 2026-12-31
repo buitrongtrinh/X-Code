@@ -87,11 +87,11 @@ impl HarnessId {
     #[must_use]
     pub const fn verified_version(self) -> &'static str {
         match self {
-            Self::ClaudeCode => "2.1.353",
-            Self::Codex => "0.179.0",
+            Self::ClaudeCode => "2.1.358",
+            Self::Codex => "0.180.0",
             Self::OpenCode => "2.7.0",
-            Self::CommandCode => "1.100.3",
-            Self::Antigravity => "1.6.1",
+            Self::CommandCode => "1.100.4",
+            Self::Antigravity => "1.6.7",
         }
     }
 }
